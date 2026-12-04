@@ -6,15 +6,17 @@ select
     forward.uturn_rule,
     forward.controller_a_label,
     forward.controller_b_label,
-    forward.mean_diff_s             as a_minus_b,
-    backward.mean_diff_s            as b_minus_a
+    forward.mean_diff_s as a_minus_b,
+    backward.mean_diff_s as b_minus_a
 from {{ ref('mart_paired_comparison') }} as forward
 left join {{ ref('mart_paired_comparison') }} as backward
-    on backward.map_key = forward.map_key
-    and backward.demand_kind = forward.demand_kind
-    and backward.uturn_rule = forward.uturn_rule
-    and backward.controller_a_id = forward.controller_b_id
-    and backward.controller_b_id = forward.controller_a_id
-where backward.map_key is null
-   or abs(forward.mean_diff_s + backward.mean_diff_s) > 0.011
-   or forward.n_demand_sets <> backward.n_demand_sets
+    on
+        forward.map_key = backward.map_key
+        and forward.demand_kind = backward.demand_kind
+        and forward.uturn_rule = backward.uturn_rule
+        and forward.controller_b_id = backward.controller_a_id
+        and forward.controller_a_id = backward.controller_b_id
+where
+    backward.map_key is null
+    or abs(forward.mean_diff_s + backward.mean_diff_s) > 0.011
+    or forward.n_demand_sets <> backward.n_demand_sets

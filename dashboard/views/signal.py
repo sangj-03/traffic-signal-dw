@@ -1,4 +1,5 @@
 """실측 신호 계획: 받은 신호 상태에서 되짚은 주기와 녹색 시간."""
+
 from __future__ import annotations
 
 import streamlit as st

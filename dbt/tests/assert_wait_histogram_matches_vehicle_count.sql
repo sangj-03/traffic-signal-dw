@@ -11,14 +11,17 @@ with histogram as (
 source as (
 
     select count(*) as n_vehicles
-    from {{ ref('fct_vehicle_wait') }} as waits
+    from {{ ref('fct_vehicle_wait') }}
     inner join {{ ref('fct_eval_run') }} as runs using (eval_run_id)
-    where runs.run_purpose in ('evaluation', 'diagnostic')
-      and runs.is_unmodified
+    where
+        runs.run_purpose in ('evaluation', 'diagnostic')
+        and runs.is_unmodified
 
 )
 
-select histogram.n_vehicles as in_histogram, source.n_vehicles as in_source
+select
+    histogram.n_vehicles as in_histogram,
+    source.n_vehicles as in_source
 from histogram
 cross join source
 where histogram.n_vehicles is distinct from source.n_vehicles

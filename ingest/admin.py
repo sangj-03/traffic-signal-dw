@@ -9,6 +9,7 @@
     웨어하우스 표와 섞이지 않는다.
 비밀번호가 .env에 없는 항목은 건너뛴다.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -21,7 +22,7 @@ READER_SCHEMAS = ("marts", "reference")
 
 @dataclass(frozen=True)
 class RoleSettings:
-    owner: str                      # 표를 만드는 계정(dbt가 쓰는 계정)
+    owner: str  # 표를 만드는 계정(dbt가 쓰는 계정)
     warehouse_db: str
     reader_user: str
     reader_password: str | None
@@ -98,7 +99,7 @@ def close_warehouse_to_others(conn: psycopg.Connection, settings: RoleSettings) 
     return [f"DB {settings.warehouse_db}: 허락한 계정만 접속"]
 
 
-DEMO_SUFFIX = "_demo"       # 지울 수 있는 DB 이름의 끝. 창고 DB를 실수로 지우지 않게 하는 안전장치다
+DEMO_SUFFIX = "_demo"  # 지울 수 있는 DB 이름의 끝. 창고 DB를 실수로 지우지 않게 하는 안전장치다
 
 
 def _maintenance_connection(conn_kwargs: dict[str, object]) -> psycopg.Connection:

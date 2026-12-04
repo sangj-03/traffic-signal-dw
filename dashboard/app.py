@@ -2,6 +2,7 @@
 
 화면은 dashboard/views/ 아래에 하나씩 있다. 자료는 창고의 마트만 읽는다(dashboard/queries.py).
 """
+
 from __future__ import annotations
 
 import sys
@@ -24,9 +25,7 @@ try:
     ui.load("controllers")
 except Exception as error:  # 자료가 없으면 어느 화면도 그릴 수 없다. 까닭과 할 일을 보여 주고 멈춘다
     st.title("자료를 읽지 못했습니다")
-    st.write(
-        "창고(DB)가 떠 있는지 확인하거나(`make up`), DB 없이 보려면 내보낸 파일을 먼저 만듭니다(`make export`)."
-    )
+    st.write("창고(DB)가 떠 있는지 확인하거나(`make up`), DB 없이 보려면 내보낸 파일을 먼저 만듭니다(`make export`).")
     st.code(f"{type(error).__name__}: {error}")
     st.stop()
 
@@ -51,6 +50,7 @@ page = st.navigation(
 
 if data.is_sample():
     st.warning("예시 자료로 띄운 화면입니다. 값은 모두 지어낸 것이고 실제 실험 결과가 아닙니다.")
+ui.status_banner()
 
 with st.sidebar:
     st.caption(ui.source_note())

@@ -8,6 +8,7 @@ select
     first_seen_at,
     last_seen_at
 from {{ ref('fct_signal_interval') }}
-where (is_complete and (end_at < start_at or duration_s < 0))
-   or start_at > first_seen_at
-   or end_at < last_seen_at
+where
+    (is_complete and (end_at < start_at or duration_s < 0))
+    or start_at > first_seen_at
+    or end_at < last_seen_at

@@ -1,0 +1,49 @@
+version: 2
+
+# 마트 층 · 운영: 파이프라인이 남긴 알림과 백업 기록. 둘 다 뷰라서 새 알림 · 새 백업이 생기는 즉시 보인다
+# (다른 마트처럼 다음 빌드를 기다리지 않는다). 대시보드 맨 위의 경고 띠와 "수집 상태" 화면이 읽는다.
+
+models:
+  - name: mart_alert_recent
+    description: >
+      최근 14일의 알림을 까닭(fingerprint)마다 한 줄로 묶은 것. 가장 최근 문구 · 심각도와, 같은 까닭이 몇 번 났는지.
+    config:
+      materialized: view
+    columns:
+      - name: fingerprint
+        description: 같은 까닭을 묶는 값. 작업 실패라면 종류와 작업 이름이다.
+        data_tests: [unique, not_null]
+      - name: kind
+        description: 알림 종류.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [task_failed, collect_skipped, dbt_warning, dbt_error, freshness, test]
+      - name: severity
+        description: 가장 최근 알림의 심각도.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [info, warning, error]
+      - name: message
+        description: 가장 최근 알림의 문구(계정 이름이 든 경로는 지운 것).
+      - name: first_raised_at
+        description: 14일 안에서 처음 난 시각.
+      - name: last_raised_at
+        description: 가장 최근에 난 시각.
+      - name: n_times
+        description: 14일 안에서 난 횟수.
+      - name: is_last_24h
+        description: 가장 최근 것이 24시간 안이면 true(경고 띠는 이것만 본다).
+      - name: was_notified
+        description: 가장 최근 것을 메신저(웹훅)로 보냈으면 true.
+
+  - name: mart_backup_latest
+    description: 가장 최근 백업 1회와 그로부터 지난 시간. 백업이 한 번도 없으면 빈 표.
+    config:
+      materialized: view
+    columns:
+      - name: finished_at
+        description: 백업이 끝난 시각.
+      - name: hours_ago
+        description: 지금으로부터 몇 시간 전인가(36시간을 넘으면 대시보드가 경고한다).

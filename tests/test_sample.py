@@ -9,6 +9,7 @@
   - 실제 교차로 번호가 섞여 들어가지 않는다.
   - (DB) 적재가 실패 없이 끝나고, 다시 돌리면 아무것도 넣지 않는다.
 """
+
 from __future__ import annotations
 
 import csv
@@ -47,11 +48,13 @@ def read_csv(path: Path) -> list[dict[str, str]]:
 def digest(folder: Path) -> dict[str, str]:
     return {
         path.relative_to(folder).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in sorted(folder.rglob("*")) if path.is_file()
+        for path in sorted(folder.rglob("*"))
+        if path.is_file()
     }
 
 
 # ───────── 구조 ─────────
+
 
 def test_every_source_kind_has_files(sample_root: Path):
     for source in SOURCES:
@@ -81,6 +84,7 @@ def test_maps_follow_the_reference_table(sample_root: Path):
 
 # ───────── 다시 만들기 ─────────
 
+
 def test_same_folder_gives_the_same_bytes(tmp_path: Path):
     out = tmp_path / "out"
     build(out)
@@ -99,8 +103,9 @@ def test_it_does_not_replace_a_folder_it_did_not_make(tmp_path: Path):
 
 # ───────── 값끼리 맞는가 ─────────
 
+
 def test_vehicle_waits_agree_with_the_result_table(sample_root: Path):
-    eval_dir = sample_root / "source/team_eval/run_ny/eval/ny28x7_real"     # 고정 주기 · MaxPressure · 학습 모델이 다 있다
+    eval_dir = sample_root / "source/team_eval/run_ny/eval/ny28x7_real"  # 고정 주기 · MaxPressure · 학습 모델이 다 있다
     rows = read_csv(eval_dir / "runs.csv")
     assert len(rows) == len(list(eval_dir.glob("waiting/*/*.npy")))
     for row in rows:
@@ -168,13 +173,14 @@ def test_duplicated_diagnostic_tags_carry_the_same_result(sample_root: Path):
         for row in read_csv(path):
             by_tag[row["tag"]].append(row)
     duplicated = {tag: rows for tag, rows in by_tag.items() if len(rows) > 1}
-    assert duplicated                                                     # 원본처럼 두 결과표에 걸친 실행이 있다
+    assert duplicated  # 원본처럼 두 결과표에 걸친 실행이 있다
     for rows in duplicated.values():
         assert len({(row["waiting"], row["vehicles"], row["finished"]) for row in rows}) == 1
     assert {path.stem.removeprefix("diag_") for path in gangnam.glob("diag_*.json")} == set(by_tag)
 
 
 # ───────── 실시간 신호 ─────────
+
 
 def test_signal_records_use_invented_intersections_only(sample_root: Path):
     seen: set[str] = set()
@@ -183,15 +189,16 @@ def test_signal_records_use_invented_intersections_only(sample_root: Path):
             previous = 0
             for line in fh:
                 record = json.loads(line)
-                assert record["fetch_ms"] > previous                     # 호출 시각은 늘어난다
+                assert record["fetch_ms"] > previous  # 호출 시각은 늘어난다
                 previous = record["fetch_ms"]
-                assert 15 <= len(record["rows"]) <= 16                   # 가끔 교차로 하나가 빠진다
+                assert 15 <= len(record["rows"]) <= 16  # 가끔 교차로 하나가 빠진다
                 seen.update(message["itstId"] for message in record["rows"])
     assert len(seen) == 16
-    assert not seen & set(MAP_ITST_IDS)                                  # 실제 교차로 번호가 아니다
+    assert not seen & set(MAP_ITST_IDS)  # 실제 교차로 번호가 아니다
 
 
 # ───────── 적재(DB) ─────────
+
 
 @pytest.mark.db
 def test_sample_loads_without_failures_and_reloads_nothing(conn, sample_root: Path):

@@ -4,6 +4,7 @@
 
 자료는 대시보드와 같은 곳(DB 또는 내보낸 파일)에서 읽는다. 둘 다 없으면 건너뛴다.
 """
+
 from __future__ import annotations
 
 from pathlib import Path

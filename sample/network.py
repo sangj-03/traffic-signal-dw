@@ -3,10 +3,11 @@
 적재기(ingest.sources.summarize_net)가 읽는 요소만 담는다: 도로 · 차로 · 교차로 · 신호 · 신호가 제어하는 연결.
 차로의 모양(좌표)이 없어서 SUMO로 돌릴 수 있는 완전한 도로망은 아니다.
 """
+
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
 from xml.sax.saxutils import quoteattr
 
 from .world import LEGS
@@ -35,7 +36,7 @@ class Approach:
 class Network:
     xml: str
     signal_ids: list[str]
-    approaches: dict[tuple[str, str], Approach] = field(default_factory=dict)   # (신호 이름, 진입로) → 진입로
+    approaches: dict[tuple[str, str], Approach] = field(default_factory=dict)  # (신호 이름, 진입로) → 진입로
 
 
 def build_grid(
@@ -75,7 +76,9 @@ def build_grid(
             f'<lane id={quoteattr(f"{edge_id(start, end)}_{i}")} index="{i}" speed="{speed}" length="{spacing_m:.2f}"/>'
             for i in range(lanes)
         )
-        edges.append(f'    <edge id={quoteattr(edge_id(start, end))} from={quoteattr(start)} to={quoteattr(end)} priority="1">{lane_xml}</edge>')
+        edges.append(
+            f'    <edge id={quoteattr(edge_id(start, end))} from={quoteattr(start)} to={quoteattr(end)} priority="1">{lane_xml}</edge>'
+        )
 
     for r in range(rows):
         for c in range(cols):
@@ -87,12 +90,12 @@ def build_grid(
                 f'    <edge id={quoteattr(f":{here}_0")} function="internal">'
                 f'<lane id={quoteattr(f":{here}_0_0")} index="0" speed="{speed_we}" length="9.00"/></edge>'
             )
-            links: list[tuple[str, str]] = []   # (진입로, 동작) — 순서가 곧 신호 연결 번호다
+            links: list[tuple[str, str]] = []  # (진입로, 동작) — 순서가 곧 신호 연결 번호다
             for leg in LEGS:
                 other = neighbor(r, c, leg)
-                add_edge(other, here, leg)          # 들어오는 도로
+                add_edge(other, here, leg)  # 들어오는 도로
                 if other.startswith("end_"):
-                    add_edge(here, other, leg)      # 바깥으로 나가는 도로(안쪽 이웃 사이의 도로는 이웃이 만든다)
+                    add_edge(here, other, leg)  # 바깥으로 나가는 도로(안쪽 이웃 사이의 도로는 이웃이 만든다)
                     if other not in seen_ends:
                         seen_ends.add(other)
                         dr, dc = {"N": (-1, 0), "E": (0, 1), "S": (1, 0), "W": (0, -1)}[leg]
@@ -145,10 +148,7 @@ def _tl_logic(tl_id: str, links: list[tuple[str, str]]) -> str:
     """신호 프로그램: 동서 직진 → 남북 직진 → 동서 좌회전 → 남북 좌회전(있을 때만), 사이마다 황색."""
     phases = []
     for axis, kind in (("WE", "through"), ("NS", "through"), ("WE", "left"), ("NS", "left")):
-        on = [
-            _AXIS[leg] == axis and (direction == "l") == (kind == "left")
-            for leg, direction in links
-        ]
+        on = [_AXIS[leg] == axis and (direction == "l") == (kind == "left") for leg, direction in links]
         if not any(on):
             continue
         phases.append(f'<phase duration="30" state="{"".join("G" if lit else "r" for lit in on)}"/>')

@@ -12,10 +12,10 @@ with source as (
 
 select
     map_key,
-    (payload ->> 'n_signals')::integer                              as n_signals,
-    (payload ->> 'n_edges')::integer                                as n_edges,
-    (payload ->> 'n_lanes')::integer                                as n_lanes,
-    round((payload ->> 'lane_length_m')::numeric / 1000.0, 2)       as lane_length_km,
-    payload -> 'lane_speeds_mps'                                    as lane_speeds_mps,
-    payload -> 'signals'                                            as signals
+    (payload ->> 'n_signals')::integer as n_signals,
+    (payload ->> 'n_edges')::integer as n_edges,
+    (payload ->> 'n_lanes')::integer as n_lanes,
+    round((payload ->> 'lane_length_m')::numeric / 1000.0, 2) as lane_length_km,
+    payload -> 'lane_speeds_mps' as lane_speeds_mps,
+    payload -> 'signals' as signals
 from source

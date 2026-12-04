@@ -7,7 +7,15 @@
 
 with messages as (
 
-    select message_id, fetch_id, file_id, itst_id, fetched_at, transmitted_at, is_repeat, message
+    select
+        message_id,
+        fetch_id,
+        file_id,
+        itst_id,
+        fetched_at,
+        transmitted_at,
+        is_repeat,
+        message
     from {{ ref('stg_tdata__signal_messages') }}
 
 ),
@@ -39,10 +47,10 @@ pivoted as (
         fetched_at,
         transmitted_at,
         is_repeat,
-        name_parts[1]                                                           as direction_code,
-        name_parts[2]                                                           as movement_code,
-        max(value #>> '{}') filter (where name_parts[3] = 'StatNm')             as status_name,
-        max((value #>> '{}')::numeric) filter (where name_parts[3] = 'RmdrCs')  as remaining_ds
+        name_parts[1] as direction_code,
+        name_parts[2] as movement_code,
+        max(value #>> '{}') filter (where name_parts[3] = 'StatNm') as status_name,
+        max((value #>> '{}')::numeric) filter (where name_parts[3] = 'RmdrCs') as remaining_ds
     from fields
     where name_parts is not null
     group by 1, 2, 3, 4, 5, 6, 7, 8, 9
@@ -50,7 +58,7 @@ pivoted as (
 )
 
 select
-    {{ surrogate_key(['message_id', 'direction_code', 'movement_code']) }}      as state_obs_id,
+    {{ surrogate_key(['message_id', 'direction_code', 'movement_code']) }} as state_obs_id,
     message_id,
     fetch_id,
     file_id,
@@ -69,7 +77,7 @@ select
         when 'stop-And-Remain' then 'red'
         when 'stop-Then-Proceed' then 'flashing_red'
         when 'caution-Conflicting-Traffic' then 'flashing_yellow'
-    end                                                                         as signal_state,
-    remaining_ds >= 36001                                                       as is_remaining_unknown,
-    case when remaining_ds < 36001 then remaining_ds / 10.0 end                 as remaining_s
+    end as signal_state,
+    remaining_ds >= 36001 as is_remaining_unknown,
+    case when remaining_ds < 36001 then remaining_ds / 10.0 end as remaining_s
 from pivoted

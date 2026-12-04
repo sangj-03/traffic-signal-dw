@@ -5,8 +5,9 @@ with expected as (
 
     select count(*) as n_runs
     from {{ ref('fct_eval_run') }}
-    where run_purpose in ('evaluation', 'diagnostic')
-      and is_unmodified
+    where
+        run_purpose in ('evaluation', 'diagnostic')
+        and is_unmodified
 
 ),
 
@@ -18,8 +19,8 @@ summarized as (
 )
 
 select
-    expected.n_runs     as expected_runs,
-    summarized.n_runs   as summarized_runs
+    expected.n_runs as expected_runs,
+    summarized.n_runs as summarized_runs
 from expected
 cross join summarized
 where expected.n_runs <> summarized.n_runs

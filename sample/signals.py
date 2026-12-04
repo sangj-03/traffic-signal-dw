@@ -7,13 +7,14 @@ API에 보인다고 가정해 호출 기록을 만든다. 그래서 실제 기�
 신호 계획의 위상은 한국 시간 자정부터 센다. 실제 서울 신호처럼 시간대마다 정해진 계획으로 돌아서,
 같은 시각이면 날이 달라도 녹색이 같은 순간에 켜진다(신호 예측 python -m predict가 이것을 맞힌다).
 """
+
 from __future__ import annotations
 
 import gzip
 import json
 from bisect import bisect_right
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -24,8 +25,8 @@ from .network import Network
 from .world import DIRECTION_DEG, DIRECTION_KO, LEGS, Signal, rng_for
 
 KST = ZoneInfo("Asia/Seoul")
-UNKNOWN_DS = 36001                  # 남은 시간을 모른다는 뜻의 값(0.1초 단위)
-KST_OFFSET_S = 9 * 3600             # 한국 시간 = 협정 세계시 + 9시간
+UNKNOWN_DS = 36001  # 남은 시간을 모른다는 뜻의 값(0.1초 단위)
+KST_OFFSET_S = 9 * 3600  # 한국 시간 = 협정 세계시 + 9시간
 GREEN = "protected-Movement-Allowed"
 PERMISSIVE = "permissive-Movement-Allowed"
 YELLOW = "protected-clearance"
@@ -35,8 +36,22 @@ PEAK_HOURS = {7, 8, 9, 17, 18, 19}
 _AXIS = {"N": "NS", "S": "NS", "E": "WE", "W": "WE"}
 
 TL_LINKS_HEADER = (
-    "tl_id", "itstId", "itstNm", "match_dist_m", "from_edge", "approach_from_deg", "api_dir", "api_dir_ko",
-    "angle_diff_deg", "movement", "linkIndex", "from_lanes", "to_edges", "api_status_field", "api_remain_field", "api_field_seen",
+    "tl_id",
+    "itstId",
+    "itstNm",
+    "match_dist_m",
+    "from_edge",
+    "approach_from_deg",
+    "api_dir",
+    "api_dir_ko",
+    "angle_diff_deg",
+    "movement",
+    "linkIndex",
+    "from_lanes",
+    "to_edges",
+    "api_status_field",
+    "api_remain_field",
+    "api_field_seen",
 )
 
 
@@ -44,7 +59,7 @@ TL_LINKS_HEADER = (
 class Session:
     """끊기지 않고 이어진 수집 한 번."""
 
-    origin: str             # recording(손으로 남긴 기록) · collector(수집기)
+    origin: str  # recording(손으로 남긴 기록) · collector(수집기)
     start: datetime
     interval_s: float
     n_fetches: int
@@ -73,11 +88,12 @@ def sessions() -> list[Session]:
 
 # ───────── 신호 계획 ─────────
 
+
 @dataclass(frozen=True)
 class Plan:
     cycle_s: float
     offset_s: float
-    timelines: dict[tuple[str, str], list[tuple[float, float, str]]]   # (방향 코드, 동작) → 한 주기의 (시작, 끝, 상태)
+    timelines: dict[tuple[str, str], list[tuple[float, float, str]]]  # (방향 코드, 동작) → 한 주기의 (시작, 끝, 상태)
 
 
 def _fill_red(windows: list[tuple[float, float, str]], cycle_s: float) -> list[tuple[float, float, str]]:
@@ -105,7 +121,7 @@ def build_plan(seed: int, signal: Signal, hour: int) -> Plan:
     }
     yellow = 3.0 if rng.random() < 0.5 else 4.0
     offset = float(rng.uniform(0, 60))
-    if hour in PEAK_HOURS:              # 붐비는 시간대에는 직진 녹색이 길다
+    if hour in PEAK_HOURS:  # 붐비는 시간대에는 직진 녹색이 길다
         greens[("WE", "through")] += 12
         greens[("NS", "through")] += 8
     order = [("WE", "through"), ("WE", "left"), ("NS", "through")] + ([("NS", "left")] if signal.ns_left == "protected" else [])
@@ -126,7 +142,7 @@ def build_plan(seed: int, signal: Signal, hour: int) -> Plan:
         other_axis = "NS" if axis == "WE" else "WE"
         timelines[(code, "St")] = _fill_red(window((axis, "through"), GREEN, YELLOW), cycle)
         if signal.has_left(leg):
-            if axis == "NS" and signal.ns_left == "permissive":     # 비보호 좌회전: 직진 신호 동안 허용
+            if axis == "NS" and signal.ns_left == "permissive":  # 비보호 좌회전: 직진 신호 동안 허용
                 timelines[(code, "Lt")] = _fill_red(window((axis, "through"), PERMISSIVE, PERMISSIVE_YELLOW), cycle)
             else:
                 timelines[(code, "Lt")] = _fill_red(window((axis, "left"), GREEN, YELLOW), cycle)
@@ -146,7 +162,7 @@ def state_at(timeline: list[tuple[float, float, str]], tau: float) -> tuple[str,
     start, end, status = timeline[index]
     remaining = end - tau
     step = (index + 1) % len(timeline)
-    while step != index and timeline[step][2] == status:     # 주기 끝에서 처음으로 이어지는 같은 상태
+    while step != index and timeline[step][2] == status:  # 주기 끝에서 처음으로 이어지는 같은 상태
         remaining += timeline[step][1] - timeline[step][0]
         step = (step + 1) % len(timeline)
     return status, remaining
@@ -155,9 +171,9 @@ def state_at(timeline: list[tuple[float, float, str]], tau: float) -> tuple[str,
 def message(signal: Signal, plan: Plan, sent_s: float, visible_s: float, seq: int) -> dict[str, object]:
     """제어기가 sent_s에 보낸 신호 메시지 1개(API가 돌려주는 꼴)."""
     sent = datetime.fromtimestamp(sent_s, tz=KST)
-    sent_utc = sent.astimezone(timezone.utc)
+    sent_utc = sent.astimezone(UTC)
     equipment = f"SMP{signal.itst_id:010d}"
-    seconds_of_day = (sent_s + KST_OFFSET_S) % 86400      # 한국 시간 자정부터(서머타임 없음)
+    seconds_of_day = (sent_s + KST_OFFSET_S) % 86400  # 한국 시간 자정부터(서머타임 없음)
     tau = (seconds_of_day - plan.offset_s) % plan.cycle_s
     remains: dict[str, float] = {}
     statuses: dict[str, str] = {}
@@ -186,7 +202,7 @@ def message(signal: Signal, plan: Plan, sent_s: float, visible_s: float, seq: in
         **remains,
         **statuses,
         "rgtrId": "V2X",
-        "regDt": datetime.fromtimestamp(visible_s, tz=timezone.utc).isoformat(timespec="milliseconds"),
+        "regDt": datetime.fromtimestamp(visible_s, tz=UTC).isoformat(timespec="milliseconds"),
     }
 
 
@@ -206,12 +222,12 @@ def session_lines(seed: int, session: Session, signals: list[Signal]) -> list[st
         n_messages = int((end_s - start_s + 40) / 2.0) + 2
         sent = start_s - 40 + rng.uniform(0, 2.0) + 2.0 * np.arange(n_messages) + rng.normal(0, 0.05, n_messages)
         sent = np.round(np.sort(sent), 3)
-        visible = np.maximum.accumulate(sent + rng.uniform(2.5, 5.5, n_messages))      # API에 보이기 시작하는 때
+        visible = np.maximum.accumulate(sent + rng.uniform(2.5, 5.5, n_messages))  # API에 보이기 시작하는 때
         feeds.append((signal, plan, sent, visible, {}))
 
     lines = []
     for fetched in fetch_s:
-        dropped = int(rng.integers(len(signals))) if rng.random() < 0.007 else -1      # 가끔 교차로 하나가 빠진다
+        dropped = int(rng.integers(len(signals))) if rng.random() < 0.007 else -1  # 가끔 교차로 하나가 빠진다
         rows = []
         for position, (signal, plan, sent, visible, cache) in enumerate(feeds):
             latest = int(np.searchsorted(visible, fetched, side="right")) - 1
@@ -243,43 +259,48 @@ def write_sessions(out: Path, seed: int, signals: list[Signal]) -> int:
 
 # ───────── API 쪽 참조 파일 ─────────
 
+
 def write_crossroads(root: Path, seed: int, signals: list[Signal]) -> int:
     """교차로 위치 목록. 맵의 16곳과 그 밖의 교차로가 섞여 있고, 좌표 자릿수가 틀린 곳이 두 곳 있다."""
     rng = rng_for(seed, "crossroads")
     registered = "2026-01-15T09:00:00.000+00:00"
     items = []
     for signal in signals:
-        items.append({
-            "itstId": str(signal.itst_id),
-            "itstNm": signal.name,
-            "mapCtptIntLat": round(37.5200 - 0.0040 * signal.row + float(rng.normal(0, 0.0003)), 7),
-            "mapCtptIntLot": round(127.0300 + 0.0050 * signal.col + float(rng.normal(0, 0.0003)), 7),
-            "laneWidth": int(rng.choice([300, 325, 350])),
-            "limitSpedTypeNm": None,
-            "limitSped": str(rng.choice(["694", "833", "555, 833"])),
-            "itstEngNm": None,
-            "rgtrId": "V2X",
-            "regDt": registered,
-        })
+        items.append(
+            {
+                "itstId": str(signal.itst_id),
+                "itstNm": signal.name,
+                "mapCtptIntLat": round(37.5200 - 0.0040 * signal.row + float(rng.normal(0, 0.0003)), 7),
+                "mapCtptIntLot": round(127.0300 + 0.0050 * signal.col + float(rng.normal(0, 0.0003)), 7),
+                "laneWidth": int(rng.choice([300, 325, 350])),
+                "limitSpedTypeNm": None,
+                "limitSped": str(rng.choice(["694", "833", "555, 833"])),
+                "itstEngNm": None,
+                "rgtrId": "V2X",
+                "regDt": registered,
+            }
+        )
     for n in range(40):
         latitude = round(float(rng.uniform(37.45, 37.65)), 7)
         longitude = round(float(rng.uniform(126.85, 127.15)), 7)
-        if n == 11:                     # 자릿수가 틀린 좌표(창고는 고쳐 쓰지 않고 빈 값으로 둔다)
+        if n == 11:  # 자릿수가 틀린 좌표(창고는 고쳐 쓰지 않고 빈 값으로 둔다)
             latitude = round(latitude / 100, 7)
         if n == 27:
             longitude = round(longitude / 10, 7)
-        items.append({
-            "itstId": str(9101 + n),
-            "itstNm": f"예시 교차로 {n + 1}",
-            "mapCtptIntLat": latitude,
-            "mapCtptIntLot": longitude,
-            "laneWidth": None if n % 5 == 0 else int(rng.choice([300, 325, 350])),
-            "limitSpedTypeNm": None,
-            "limitSped": None if n % 4 == 0 else str(rng.choice(["555", "694", "833"])),
-            "itstEngNm": None,
-            "rgtrId": "V2X",
-            "regDt": registered,
-        })
+        items.append(
+            {
+                "itstId": str(9101 + n),
+                "itstNm": f"예시 교차로 {n + 1}",
+                "mapCtptIntLat": latitude,
+                "mapCtptIntLot": longitude,
+                "laneWidth": None if n % 5 == 0 else int(rng.choice([300, 325, 350])),
+                "limitSpedTypeNm": None,
+                "limitSped": None if n % 4 == 0 else str(rng.choice(["555", "694", "833"])),
+                "itstEngNm": None,
+                "rgtrId": "V2X",
+                "regDt": registered,
+            }
+        )
     write_json(root / "realmap/api_raw/crossroad_map.json", items)
     return len(items)
 
@@ -297,24 +318,26 @@ def write_tl_links(root: Path, seed: int, signals: list[Signal], network: Networ
             moves = [("좌회전", "Lt", approach.left_links, approach.left_lanes, approach.left_to)] if signal.has_left(leg) else []
             moves.append(("직진", "St", approach.straight_links, approach.straight_lanes, approach.straight_to))
             for label, movement, links, lanes, to_edge in moves:
-                rows.append({
-                    "tl_id": signal.tl_id,
-                    "itstId": signal.itst_id,
-                    "itstNm": signal.name,
-                    "match_dist_m": distance,
-                    "from_edge": approach.in_edge,
-                    "approach_from_deg": (DIRECTION_DEG[code] + deviation) % 360,
-                    "api_dir": code,
-                    "api_dir_ko": DIRECTION_KO[code],
-                    "angle_diff_deg": abs(deviation),
-                    "movement": label,
-                    "linkIndex": " ".join(str(link) for link in links),
-                    "from_lanes": " ".join(str(lane) for lane in lanes),
-                    "to_edges": to_edge,
-                    "api_status_field": f"{code}{movement}sgStatNm",
-                    "api_remain_field": f"{code}{movement}sgRmdrCs",
-                    "api_field_seen": "Y",
-                })
+                rows.append(
+                    {
+                        "tl_id": signal.tl_id,
+                        "itstId": signal.itst_id,
+                        "itstNm": signal.name,
+                        "match_dist_m": distance,
+                        "from_edge": approach.in_edge,
+                        "approach_from_deg": (DIRECTION_DEG[code] + deviation) % 360,
+                        "api_dir": code,
+                        "api_dir_ko": DIRECTION_KO[code],
+                        "angle_diff_deg": abs(deviation),
+                        "movement": label,
+                        "linkIndex": " ".join(str(link) for link in links),
+                        "from_lanes": " ".join(str(lane) for lane in lanes),
+                        "to_edges": to_edge,
+                        "api_status_field": f"{code}{movement}sgStatNm",
+                        "api_remain_field": f"{code}{movement}sgRmdrCs",
+                        "api_field_seen": "Y",
+                    }
+                )
     write_csv(root / "realmap/realmap_1_tl_links_matched.csv", TL_LINKS_HEADER, rows)
     return len(rows)
 

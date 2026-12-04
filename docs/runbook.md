@@ -16,6 +16,7 @@
 | 실행 기록 | `airflow/logs/` | dbt 기록은 `airflow/logs/dbt/` |
 | 신호 예측의 채점 기록 · 계획표 | DB 스키마 `ml` | 코드는 `predict/`. 성적은 마트 `mart_forecast_session` · `mart_forecast_itst` |
 | 대시보드 | 호스트에서 `make dashboard`, `127.0.0.1:58501` | 띄워 둘 때만 돈다. 읽기 전용 계정으로 마트만 읽는다(`docs/dashboard.md`) |
+| 백업 | 호스트 crontab, 매일 02:40 · 매월 1일 03:10 복원 시험 | 프로젝트 밖 `<프로젝트 폴더 이름>-backup/`(5절 "백업과 복원") |
 
 포트는 모두 이 컴퓨터 안에서만 열립니다. 다른 컴퓨터에서 화면을 보려면 SSH 터널을 씁니다.
 
@@ -91,6 +92,31 @@ make schedule           # 앞으로 7일의 수집 시각
 | `median_abs_error_s` | 1~2초(12/4 13시: 1.14초) | 크게 늘면 신호 계획이 예측에 쓴 날과 다르다. 아래 `n_itst_off`로 어느 교차로인지 본다 |
 | `n_itst_off` | 0 | 녹색 시작 오차의 중앙값이 5초를 넘은 교차로 수. 그 교차로의 계획이 바뀌었거나 요일에 따라 다른 것. 할 일은 없다 — 다음에 같은 시간대를 받으면 계획표가 그날 값으로 바뀐다. 교차로별로는 `mart_forecast_itst` |
 
+### 알림
+
+파이프라인은 문제가 생기면 스스로 `ops.alert`에 한 줄을 남깁니다. 대시보드는 24시간 안의 실패 · 경고를 **모든 화면 맨 위**에 띄우고,
+"수집 상태" 화면 아래에 최근 14일의 알림을 까닭마다 한 줄로 보여 줍니다(`marts.mart_alert_recent`).
+
+| 언제 | 종류 · 심각도 | 누가 남기나 |
+|---|---|---|
+| 작업이 재시도까지 다 쓰고 실패 | `task_failed` · 실패 | DAG의 `on_failure_callback` |
+| 예약 실행이 30분 넘게 늦어 수집을 건너뜀 | `collect_skipped` · 경고 | collect 작업 |
+| dbt 검사가 경고 · 실패를 냄 | `dbt_warning` · 경고 / `dbt_error` · 실패 | dbt를 돌린 바로 뒤(`python -m ingest alert-dbt`) |
+| 마지막으로 받은 신호가 15시간 넘음 | `freshness` · 경고(39시간 넘으면 실패) | check_freshness 작업 |
+
+대시보드는 그 밖에도 마지막 수집이 15시간을 넘었거나 마지막 백업이 36시간을 넘으면 맨 위에 경고합니다(알림 표와 상관없이 매번 계산).
+
+**메신저로 받기(선택).** 웹훅 주소를 `.env`에 넣고 스케줄러를 다시 띄웁니다. 같은 까닭의 알림은 24시간에 한 번만 보냅니다.
+웹훅 주소는 그 자체가 비밀이므로 저장소에 올리지 않습니다(`.env`는 git이 무시합니다).
+
+```bash
+# .env
+ALERT_WEBHOOK_URL=<Slack · Discord가 만들어 준 웹훅 주소>
+ALERT_WEBHOOK_KIND=slack          # slack · discord · generic(JSON 그대로)
+make airflow-up                    # 스케줄러가 새 값으로 다시 뜬다(예약 시각부터 25분은 피한다)
+.venv/bin/python -m ingest alert --kind test --severity info --source manual --message "알림 시험"   # 받아지는지 확인
+```
+
 ## 5. 문제가 생겼을 때
 
 ### 수집이 실패로 남았다
@@ -126,7 +152,8 @@ collect 기록의 마지막 두 줄에 까닭이 나옵니다.
 | `not_null_fct_signal_state_obs_signal_state` · `accepted_values_…signal_state…` | API가 처음 보는 상태 이름을 보냈다 | `stg_tdata__signal_states`의 상태 이름 짝에 새 이름을 더한다 |
 | `unique_combination_fct_signal_state_obs_…` | 같은 관측이 두 번 들어갔다 | `make verify-incremental`로 대조하고, 다르면 아래 "관측 표를 다시 만들기" |
 | `assert_signal_obs_cover_every_file` | 관측 표에 빠진 파일이 있다 | `make pipeline`을 다시 돌린다. 그래도 남으면 아래 "관측 표를 다시 만들기" |
-| `assert_signal_timing_is_plausible` (경고) | 황색 15초 초과나 주기 30초 미만 · 400초 초과 | 막지 않는다. 그날의 호출 간격과 지연을 본다. 제어기 메시지가 몇 분 멈춰도 생긴다(12/4 13:00~13:06, 네 교차로가 멈춰 녹색 두 번을 놓침 → 432초). 그 구간은 `repeat_pct`와 `max_delay_s`가 함께 크다(16.6% · 394초) |
+| `assert_signal_timing_is_plausible` (경고) | 황색 15초 초과나 주기 30초 미만 · 400초 초과 | 막지 않는다. 그날의 호출 간격과 지연을 본다. 제어기 메시지가 몇 분 멈춰도 생긴다(12/4 13:00~13:06, 네 교차로가 멈춰 녹색 두 번을 놓침 → 432초, `docs/incidents.md` 장애 1). 그 구간은 `repeat_pct`와 `max_delay_s`가 함께 크다(16.6% · 394초). 원인을 확인했으면 `dbt/seeds/acknowledged_issues.csv`에 교차로와 구간을 적고 장애 기록을 남긴다 → 다음 실행부터 그 구간만 빠진다 |
+| `assert_crossroad_coordinates_are_in_seoul` (경고, 50곳 넘으면 실패) | 교차로 위치 API에 좌표가 서울 밖인 교차로가 새로 생겼다 | 이미 아는 20곳은 `acknowledged_issues.csv`(SRC-1)에 있어 빠진다. 새로 생긴 곳이 원본 결함이면 같은 표에 더한다. 50곳을 넘으면 API의 좌표 형식이 바뀐 것이니 `stg_tdata__crossroads`를 본다 |
 
 ### 신호 예측이 실패했다(predict · forecast)
 
@@ -162,15 +189,57 @@ make verify-incremental                                           # 처음부터
 cd dbt && ../.venv/bin/dbt build --select fct_signal_state_obs+ --full-refresh
 ```
 
+### 백업과 복원
+
+실시간 신호 API는 "지금 신호"만 줍니다. 지난 수집 파일(`lake/`)을 잃으면 다시 받을 수 없습니다.
+그런데 `lake/`와 `pgdata/`는 git이 무시하는 폴더라 `git clean -xdf` 한 번에도 지워집니다. 그래서 프로젝트 폴더 **밖**에 떠 둡니다.
+
+| 무엇 | 어디에 | 언제 |
+|---|---|---|
+| `lake/` 사본(새 파일 · 바뀐 파일만, 백업 쪽에서는 지우지 않음) | `<백업 폴더>/lake/` | 매일 02:40(crontab) |
+| 웨어하우스 · Airflow 기록 DB 덤프(`pg_dump -Fc`) | `<백업 폴더>/db/` — 최근 14개와 달마다 첫 덤프를 남김 | 매일 02:40 |
+| 복원 시험: 가장 최근 덤프를 일회용 PostgreSQL에 풀고 표 목록 · raw/ops 줄 수를 덤프 직전과 대조 | 일회용 컨테이너(끝나면 지움) | 매월 1일 03:10 |
+
+백업 폴더는 기본이 프로젝트 옆의 `<프로젝트 폴더 이름>-backup`이고, `.env`의 `BACKUP_ROOT`로 바꿉니다(프로젝트 안은 거부).
+기록은 `<백업 폴더>/backup.log`, 마지막 백업의 크기 · sha256 · 줄 수는 `<백업 폴더>/last_backup.json`에 남습니다.
+
+```bash
+make backup            # 지금 한 번(몇 초)
+make backup-status     # 마지막 백업 시각 · 크기(36시간 넘게 없으면 경고)
+make restore-check     # 복원 시험(10초 안팎)
+```
+
+crontab에 넣는 두 줄(경로는 이 컴퓨터에 맞게):
+
+```cron
+40 2 * * * cd <프로젝트 폴더> && .venv/bin/python -m tools.backup run >> <백업 폴더>/backup.log 2>&1
+10 3 1 * * cd <프로젝트 폴더> && .venv/bin/python -m tools.backup restore-check >> <백업 폴더>/backup.log 2>&1
+```
+
+**한계와 다른 기계로 옮기기.** 백업 폴더는 같은 서버, 같은 디스크에 있습니다. 실수로 지우거나 DB가 깨진 경우는 막지만 디스크 고장은 막지 못합니다.
+그래서 일주일에 한 번 다른 기계로 가져갑니다. 다시 받을 수 없는 것은 `lake/`뿐이고 한 달에 약 25 MB라 가볍습니다.
+
+```bash
+# 다른 기계(노트북 등)에서. Windows PowerShell에도 scp가 있다.
+scp -r <사용자>@<서버>:<백업 폴더>/lake  ./signal-dw-backup/
+scp    <사용자>@<서버>:<백업 폴더>/db/<가장 최근 signal_dw 덤프>  ./signal-dw-backup/
+```
+
+되살리기(덤프에서):
+
+```bash
+make up && make roles
+docker exec -i signal-dw-postgres pg_restore -U <계정> -d signal_dw --clean --if-exists < <덤프 파일>
+```
+
 ### DB를 통째로 잃었다
 
-원본 두 곳(실험 결과 폴더와 `lake/`)이 남아 있으면 전부 다시 만들 수 있습니다. 적재가 파일 해시 기준이라 몇 번을 돌려도 같은 결과입니다.
+덤프가 있으면 위의 "되살리기"가 가장 빠릅니다. 덤프가 없어도 원본 두 곳(실험 결과 폴더와 `lake/` 또는 그 사본)이 남아 있으면
+전부 다시 만들 수 있습니다. 적재가 파일 해시 기준이라 몇 번을 돌려도 같은 결과입니다.
 
 ```bash
 make all                # PostgreSQL → 표 정의 → 계정 → 적재 → 모델 · 검사
 ```
-
-DB만 따로 떠 두려면: `docker exec signal-dw-postgres pg_dump -U <계정> -Fc signal_dw > 백업파일`.
 
 ### 비밀 값을 바꾼다
 
@@ -198,5 +267,5 @@ API 키는 요청 주소에 들어갑니다. 수집기는 오류 문구에서 �
 
 - 대시보드는 5분 동안 읽은 자료를 다시 씁니다. 방금 끝난 수집이 안 보이면 왼쪽의 "자료 다시 읽기"를 누릅니다.
 - 예약 시각부터 30분 동안은 호스트에서 `make build`를 돌리지 않습니다(시각은 `make schedule`). 같은 표를 두 곳에서 다시 만들게 됩니다.
-- 서버 한 대에서 도는 구성입니다. 서버가 꺼져 있던 시각의 신호는 남지 않습니다.
+- 서버 한 대에서 도는 구성입니다. 서버가 꺼져 있던 시각의 신호는 남지 않습니다. 받은 것은 매일 밤 프로젝트 밖에 떠 두고(5절), 일주일에 한 번 다른 기계로 가져갑니다.
 - 수집 대상은 강남 맵의 교차로 16곳입니다. 목록은 `ingest/collect.py`의 `MAP_ITST_IDS`에 있습니다.

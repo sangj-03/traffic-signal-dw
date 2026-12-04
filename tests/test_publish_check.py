@@ -1,4 +1,5 @@
 """공개 전 점검 도구 검사: 심어 둔 것을 찾는가, 올리지 않는 파일은 건너뛰는가, 찾은 값을 화면에 내지 않는가."""
+
 from __future__ import annotations
 
 import shutil
@@ -54,7 +55,7 @@ def test_ignored_files_are_not_published(repo: Path):
 def test_in_a_git_repository_the_list_is_what_git_would_track(repo: Path):
     without_git = {path.relative_to(repo).as_posix() for path in publishable_files(repo)}
     subprocess.run(["git", "init", "--quiet", str(repo)], check=True)
-    (repo / ".git/info/exclude").write_text("local-notes.txt\n", encoding="utf-8")   # 이 컴퓨터에서만 빼 둔 파일
+    (repo / ".git/info/exclude").write_text("local-notes.txt\n", encoding="utf-8")  # 이 컴퓨터에서만 빼 둔 파일
     (repo / "local-notes.txt").write_text(f"/home/{TERM}/x", encoding="utf-8")
 
     with_git = {path.relative_to(repo).as_posix() for path in publishable_files(repo)}

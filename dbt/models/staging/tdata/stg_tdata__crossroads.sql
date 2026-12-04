@@ -16,23 +16,23 @@ with source as (
 typed as (
 
     select
-        (payload ->> 'itstId')::integer                                 as itst_id,
-        payload ->> 'itstNm'                                            as itst_name,
-        (payload ->> 'mapCtptIntLat')::double precision                 as reported_latitude,
-        (payload ->> 'mapCtptIntLot')::double precision                 as reported_longitude,
-        round((payload ->> 'laneWidth')::numeric / 100.0, 2)            as lane_width_m,
+        (payload ->> 'itstId')::integer as itst_id,
+        payload ->> 'itstNm' as itst_name,
+        (payload ->> 'mapCtptIntLat')::double precision as reported_latitude,
+        (payload ->> 'mapCtptIntLot')::double precision as reported_longitude,
+        round((payload ->> 'laneWidth')::numeric / 100.0, 2) as lane_width_m,
         -- 진입로마다 제한속도가 다른 교차로는 "555, 833"처럼 값이 여러 개다. 가장 높은 값과 낮은 값을 따로 둔다.
         (
             select max(round(trim(speed)::numeric * 0.02 * 3.6)::integer)
             from unnest(string_to_array(payload ->> 'limitSped', ',')) as speed
             where trim(speed) <> ''
-        )                                                               as speed_limit_max_kmh,
+        ) as speed_limit_max_kmh,
         (
             select min(round(trim(speed)::numeric * 0.02 * 3.6)::integer)
             from unnest(string_to_array(payload ->> 'limitSped', ',')) as speed
             where trim(speed) <> ''
-        )                                                               as speed_limit_min_kmh,
-        (payload ->> 'regDt')::timestamptz                              as registered_at
+        ) as speed_limit_min_kmh,
+        (payload ->> 'regDt')::timestamptz as registered_at
     from source
 
 ),
@@ -54,8 +54,8 @@ checked as (
 select
     itst_id,
     itst_name,
-    case when has_valid_coordinates then reported_latitude end      as latitude,
-    case when has_valid_coordinates then reported_longitude end     as longitude,
+    case when has_valid_coordinates then reported_latitude end as latitude,
+    case when has_valid_coordinates then reported_longitude end as longitude,
     has_valid_coordinates,
     lane_width_m,
     speed_limit_max_kmh,

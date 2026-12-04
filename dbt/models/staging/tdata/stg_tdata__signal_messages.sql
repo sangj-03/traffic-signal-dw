@@ -8,7 +8,11 @@
 
 with fetches as (
 
-    select file_id, line_no, fetch_ms, payload
+    select
+        file_id,
+        line_no,
+        fetch_ms,
+        payload
     from {{ source('raw', 'tdata_signal_fetches') }}
 
 ),
@@ -20,7 +24,7 @@ messages as (
         fetches.line_no,
         fetches.fetch_ms,
         message.ordinality::integer as message_no,
-        message.value               as message
+        message.value as message
     from fetches
     cross join lateral jsonb_array_elements(fetches.payload) with ordinality as message (value, ordinality)
 
@@ -29,15 +33,15 @@ messages as (
 renamed as (
 
     select
-        {{ surrogate_key(['file_id', 'line_no']) }}                         as fetch_id,
-        {{ surrogate_key(['file_id', 'line_no', 'message_no']) }}           as message_id,
+        {{ surrogate_key(['file_id', 'line_no']) }} as fetch_id,
+        {{ surrogate_key(['file_id', 'line_no', 'message_no']) }} as message_id,
         file_id,
         line_no,
-        to_timestamp(fetch_ms / 1000.0)                                     as fetched_at,
-        (message ->> 'itstId')::integer                                     as itst_id,
-        message ->> 'dataId'                                                as data_id,
-        message ->> 'eqmnId'                                                as equipment_id,
-        to_timestamp((message ->> 'trsmUtcTime')::numeric / 1000.0)         as transmitted_at,
+        to_timestamp(fetch_ms / 1000.0) as fetched_at,
+        (message ->> 'itstId')::integer as itst_id,
+        message ->> 'dataId' as data_id,
+        message ->> 'eqmnId' as equipment_id,
+        to_timestamp((message ->> 'trsmUtcTime')::numeric / 1000.0) as transmitted_at,
         round((fetch_ms - (message ->> 'trsmUtcTime')::numeric) / 1000.0, 3) as delay_s,
         message
     from messages

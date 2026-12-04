@@ -12,7 +12,12 @@ with greens as (
 
 runs as (
 
-    select run_id, model_name, test_session_start, n_train_sessions, n_plan_entries
+    select
+        run_id,
+        model_name,
+        test_session_start,
+        n_train_sessions,
+        n_plan_entries
     from {{ source('ml', 'forecast_run') }}
     where model_version = '{{ var("forecast_model_version") }}'
 
@@ -22,9 +27,9 @@ states as (
 
     select
         run_id,
-        sum(n_obs)                                          as n_obs,
-        sum(n_obs) filter (where basis <> 'none')           as n_obs_predicted,
-        sum(n_correct)                                      as n_obs_correct
+        sum(n_obs) as n_obs,
+        sum(n_obs) filter (where basis <> 'none') as n_obs_predicted,
+        sum(n_correct) as n_obs_correct
     from {{ source('ml', 'forecast_state_score') }}
     group by run_id
 
@@ -46,8 +51,8 @@ itst_flags as (
 
     select
         run_id,
-        count(*)                                            as n_itst_predicted,
-        count(*) filter (where median_abs_error_s > 5)      as n_itst_off
+        count(*) as n_itst_predicted,
+        count(*) filter (where median_abs_error_s > 5) as n_itst_off
     from by_itst
     group by run_id
 
@@ -57,13 +62,13 @@ by_run as (
 
     select
         run_id,
-        count(*)                                            as n_greens,
-        count(*) filter (where is_predicted)                as n_greens_predicted,
+        count(*) as n_greens,
+        count(*) filter (where is_predicted) as n_greens_predicted,
         percentile_cont(0.5) within group (order by abs_error_s) filter (where is_predicted) as median_abs_error_s,
         percentile_cont(0.9) within group (order by abs_error_s) filter (where is_predicted) as p90_abs_error_s,
         avg((abs_error_s <= 2)::int) filter (where is_predicted) as share_within_2s,
         percentile_cont(0.5) within group (order by plan_age_days) filter (where is_predicted) as median_plan_age_days,
-        count(*) filter (where basis = 'other_day_type')    as n_greens_other_day_type
+        count(*) filter (where basis = 'other_day_type') as n_greens_other_day_type
     from greens
     group by run_id
 
@@ -79,29 +84,29 @@ select
     runs.run_id,
     runs.model_name,
     sessions.session_no,
-    sessions.started_at                                                 as session_start_at,
+    sessions.started_at as session_start_at,
     sessions.session_date,
     sessions.start_hour,
-    {{ forecast_day_type('sessions.session_date') }}                    as day_type,
+    {{ forecast_day_type('sessions.session_date') }} as day_type,
     sessions.origin,
     sessions.session_minutes,
     runs.n_train_sessions,
     runs.n_plan_entries,
-    coalesce(by_run.n_greens, 0)                                        as n_greens,
-    coalesce(by_run.n_greens_predicted, 0)                              as n_greens_predicted,
+    coalesce(by_run.n_greens, 0) as n_greens,
+    coalesce(by_run.n_greens_predicted, 0) as n_greens_predicted,
     round(100.0 * by_run.n_greens_predicted / nullif(by_run.n_greens, 0), 1) as coverage_pct,
-    round(by_run.median_abs_error_s::numeric, 2)                        as median_abs_error_s,
-    round(by_run.p90_abs_error_s::numeric, 2)                           as p90_abs_error_s,
-    round(100.0 * by_run.share_within_2s, 1)                            as within_2s_pct,
+    round(by_run.median_abs_error_s::numeric, 2) as median_abs_error_s,
+    round(by_run.p90_abs_error_s::numeric, 2) as p90_abs_error_s,
+    round(100.0 * by_run.share_within_2s, 1) as within_2s_pct,
     by_run.median_plan_age_days,
-    coalesce(by_run.n_greens_other_day_type, 0)                         as n_greens_other_day_type,
-    coalesce(states.n_obs, 0)                                           as n_obs,
-    coalesce(states.n_obs_predicted, 0)                                 as n_obs_predicted,
+    coalesce(by_run.n_greens_other_day_type, 0) as n_greens_other_day_type,
+    coalesce(states.n_obs, 0) as n_obs,
+    coalesce(states.n_obs_predicted, 0) as n_obs_predicted,
     round(100.0 * states.n_obs_correct / nullif(states.n_obs_predicted, 0), 1) as state_match_pct,
-    coalesce(itst_flags.n_itst_predicted, 0)                            as n_itst_predicted,
-    coalesce(itst_flags.n_itst_off, 0)                                  as n_itst_off
+    coalesce(itst_flags.n_itst_predicted, 0) as n_itst_predicted,
+    coalesce(itst_flags.n_itst_off, 0) as n_itst_off
 from runs
-inner join sessions on sessions.started_at = runs.test_session_start
+inner join sessions on runs.test_session_start = sessions.started_at
 left join by_run using (run_id)
 left join states using (run_id)
 left join itst_flags using (run_id)

@@ -46,7 +46,7 @@ make demo-dashboard   # http://127.0.0.1:58502
 | 강남 맵 진단 | 유턴 연결을 다루는 규칙 하나가 결과를 얼마나 바꾸나 | `mart_controller_summary`, `fct_gangnam_network_halts` |
 | 학습 곡선 | 평가에 쓴 가중치는 어느 라운드의 것이고 학습은 얼마나 흔들렸나 | `fct_train_round`, `dim_train_run` |
 | 신호 계획 | 실제 교차로의 주기와 녹색 시간은 얼마인가 | `mart_signal_plan`, `fct_signal_interval` |
-| 신호 예측 | API를 부르지 않은 시각의 신호를 맞힐 수 있나, 어느 교차로의 계획이 바뀌었나, 수집이 어느 시간대를 덮었나 | `mart_forecast_session`, `fct_forecast_green`, `mart_forecast_itst`, `mart_signal_hour_coverage` |
+| 신호 예측 | API를 부르지 않은 시각의 신호를 맞힐 수 있나, 비교 모델보다 나은가(신뢰구간), 어느 칸 · 교차로가 빗나갔나, 신호가 얼마나 규칙적인가, 수집이 어느 시간대를 덮었나 | `mart_forecast_session`, `fct_forecast_green`, `mart_forecast_uncertainty`, `mart_forecast_itst`, `mart_forecast_cell`, `mart_signal_regularity`, `mart_signal_hour_coverage` |
 
 그림마다 "그림 / 표" 탭이 있어 같은 자료를 표로도 봅니다. 읽는 법은 그림 안이 아니라 그림 아래 설명에 씁니다.
 

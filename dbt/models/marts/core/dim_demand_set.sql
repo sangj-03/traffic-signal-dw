@@ -21,8 +21,8 @@ select
         when 'random' then '무작위 생성'
         when 'real' then '공개 데이터셋'
         when 'team' then '팀 작성'
-    end                                                     as demand_kind_label,
+    end as demand_kind_label,
     demand_name,
-    max(demand_vehicles)                                    as demand_vehicles
+    max(demand_vehicles) as demand_vehicles
 from runs
 group by map_key, demand_kind, demand_name

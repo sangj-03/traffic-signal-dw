@@ -3,6 +3,7 @@
 수치는 아래의 지어낸 규칙에서 나온다(맵마다의 기본 대기시간 × 방식별 배수 × 교통량 × 잡음).
 실제 실험 결과와 관계가 없고, 방식 사이의 순서도 의미가 없다.
 """
+
 from __future__ import annotations
 
 import csv
@@ -18,8 +19,8 @@ from .world import REAL_MAP, read_seed, rng_for
 BASE_WAIT_S = {"6x6": 60.0, "12x12": 85.0, "hz4x4": 45.0, "jinan3x4": 55.0, "ny16x3": 110.0, "ny28x7": 150.0, REAL_MAP: 70.0}
 FAMILY_FACTOR = {"fixed_time": 1.9, "observed_program": 1.6, "max_pressure": 1.0, "colight": 0.72, "twohop_colight": 0.78}
 MP_INTERVAL_FACTOR = {5: 0.82, 10: 0.86, 15: 0.93, 20: 1.0}
-OTHER_MAP_FACTOR = 1.25          # 다른 맵에서 학습한 모델을 옮겨 쓸 때
-ENV_UTURN_FACTOR = 9.0           # 실제 도로망 자리: 유턴 연결이 항상 적색인 환경 규칙
+OTHER_MAP_FACTOR = 1.25  # 다른 맵에서 학습한 모델을 옮겨 쓸 때
+ENV_UTURN_FACTOR = 9.0  # 실제 도로망 자리: 유턴 연결이 항상 적색인 환경 규칙
 DEMAND_BASE = {"6x6": 400, "12x12": 900, "hz4x4": 280, "jinan3x4": 330, "ny16x3": 260, "ny28x7": 800, REAL_MAP: 360}
 FREE_TRAVEL_S = {"6x6": 150.0, "12x12": 260.0, "hz4x4": 190.0, "jinan3x4": 170.0, "ny16x3": 210.0, "ny28x7": 330.0, REAL_MAP: 140.0}
 REAL_DEMAND_SETS = {"hz4x4": 3, "jinan3x4": 3, "ny16x3": 1, "ny28x7": 2}
@@ -39,9 +40,20 @@ METHOD_LABEL = {
 }
 
 RUNS_HEADER = (
-    "method", "name", "train_seed", "round", "demand", "offset_seed", "checkpoint",
-    "avg_waiting_time_s", "avg_travel_speed_kmh", "paper_travel_time_s", "avg_travel_time_s",
-    "vehicles_inserted", "vehicles_finished", "vehicles_not_inserted",
+    "method",
+    "name",
+    "train_seed",
+    "round",
+    "demand",
+    "offset_seed",
+    "checkpoint",
+    "avg_waiting_time_s",
+    "avg_travel_speed_kmh",
+    "paper_travel_time_s",
+    "avg_travel_time_s",
+    "vehicles_inserted",
+    "vehicles_finished",
+    "vehicles_not_inserted",
 )
 
 
@@ -101,6 +113,7 @@ def outcome(rng: np.random.Generator, *, map_key: str, total: int, mean_wait: fl
 
 # ───────── 학습 ─────────
 
+
 def write_training(root: Path, seed: int) -> dict[tuple[str, str, int], int]:
     """학습 설정(run.json)과 라운드 기록(log.json). (학습한 맵, 계열, 시드) → 고른 라운드를 돌려준다."""
     grid = {row["map_key"]: int(row["grid_rows"]) * int(row["grid_cols"]) for row in read_seed("map_catalog")}
@@ -116,63 +129,69 @@ def write_training(root: Path, seed: int) -> dict[tuple[str, str, int], int]:
                 best = math.inf
                 for round_no in range(TRAIN_ROUNDS):
                     wait = round(floor_wait * (1 + 11 * math.exp(-round_no / (TRAIN_ROUNDS / 6))) * float(rng.lognormal(0, 0.07)), 3)
-                    if wait == best:            # 가장 낮은 값이 둘이 되지 않게 한다(고른 라운드가 하나로 정해지게)
+                    if wait == best:  # 가장 낮은 값이 둘이 되지 않게 한다(고른 라운드가 하나로 정해지게)
                         wait = round(wait + 0.001, 3)
                     result = outcome(rng, map_key=map_key, total=total, mean_wait=wait)
-                    rounds.append({
-                        "round": round_no,
-                        "model": model,
-                        "epsilon": round(max(0.05, 0.8 * 0.93 ** round_no), 4),
-                        "train_travel_time": round(result["travel_time_s"] * float(rng.lognormal(0.05, 0.05)), 6),
-                        "val_loss": float(rng.lognormal(-6.5, 0.4)),
-                        "epochs": int(rng.integers(60, 101)),
-                        "memory": min(12000, 1440 * (round_no + 1)),
-                        "seconds": round(float(rng.uniform(18, 30)) * grid[map_key] / 36, 1),
-                        "train_demands": " ".join(f"seed_{int(n):04d}" for n in rng.choice(np.arange(1, 41), size=2, replace=False)),
-                        "test_demand": "seed_0901",
-                        "test_travel_time": result["travel_time_s"],
-                        "test_reward": round(-9.0 * wait, 6),
-                        "test_vehicles": result["inserted"],
-                        "test_finished": result["finished"],
-                        "test_avg_waiting_time_s": wait,
-                        "test_avg_travel_speed_kmh": result["speed_kmh"],
-                        "test_avg_travel_time_s": result["travel_time_s"],
-                        "test_paper_travel_time_s": round(result["travel_time_s"] - 0.1 * FREE_TRAVEL_S[map_key], 3),
-                        "test_vehicles_not_inserted": result["not_inserted"],
-                        "best_so_far": wait < best,
-                    })
+                    rounds.append(
+                        {
+                            "round": round_no,
+                            "model": model,
+                            "epsilon": round(max(0.05, 0.8 * 0.93**round_no), 4),
+                            "train_travel_time": round(result["travel_time_s"] * float(rng.lognormal(0.05, 0.05)), 6),
+                            "val_loss": float(rng.lognormal(-6.5, 0.4)),
+                            "epochs": int(rng.integers(60, 101)),
+                            "memory": min(12000, 1440 * (round_no + 1)),
+                            "seconds": round(float(rng.uniform(18, 30)) * grid[map_key] / 36, 1),
+                            "train_demands": " ".join(f"seed_{int(n):04d}" for n in rng.choice(np.arange(1, 41), size=2, replace=False)),
+                            "test_demand": "seed_0901",
+                            "test_travel_time": result["travel_time_s"],
+                            "test_reward": round(-9.0 * wait, 6),
+                            "test_vehicles": result["inserted"],
+                            "test_finished": result["finished"],
+                            "test_avg_waiting_time_s": wait,
+                            "test_avg_travel_speed_kmh": result["speed_kmh"],
+                            "test_avg_travel_time_s": result["travel_time_s"],
+                            "test_paper_travel_time_s": round(result["travel_time_s"] - 0.1 * FREE_TRAVEL_S[map_key], 3),
+                            "test_vehicles_not_inserted": result["not_inserted"],
+                            "best_so_far": wait < best,
+                        }
+                    )
                     best = min(best, wait)
                 selected[(map_key, family, train_seed)] = min(rounds, key=lambda r: (r["test_avg_waiting_time_s"], r["round"]))["round"]
                 run_dir = root / f"team_eval/{suite}/runs/{model}/seed{train_seed}"
                 scenario = f"{root.as_posix()}/team_eval/{suite}/scenario/{map_key}"
-                write_json(run_dir / "run.json", {
-                    "model": model,
-                    "seed": train_seed,
-                    "weights_dir": weights_dir(root, map_key, family, train_seed),
-                    "sumocfg": f"{scenario}/{map_key}.sumocfg",
-                    "demand_dir": f"{scenario}/random_demand",
-                    "phases": "paper",
-                    "adjacency": "hop",
-                    "delta_time": 5,
-                    "yellow_time": 3,
-                    "lock_steps": 1,
-                    "max_lane_num": 4,
-                    "episode_length": 3600,
-                    "generators": 2,
-                    "rounds": TRAIN_ROUNDS,
-                    "keep_rounds": 0,
-                    "n_heads": 4,
-                    "num_agents": grid[map_key],
-                    "num_actions": 4,
-                    "feature_dim": 12,
-                    "started": f"2026-02-{started_day:02d} 09:30:00",
-                })
+                write_json(
+                    run_dir / "run.json",
+                    {
+                        "model": model,
+                        "seed": train_seed,
+                        "weights_dir": weights_dir(root, map_key, family, train_seed),
+                        "sumocfg": f"{scenario}/{map_key}.sumocfg",
+                        "demand_dir": f"{scenario}/random_demand",
+                        "phases": "paper",
+                        "adjacency": "hop",
+                        "delta_time": 5,
+                        "yellow_time": 3,
+                        "lock_steps": 1,
+                        "max_lane_num": 4,
+                        "episode_length": 3600,
+                        "generators": 2,
+                        "rounds": TRAIN_ROUNDS,
+                        "keep_rounds": 0,
+                        "n_heads": 4,
+                        "num_agents": grid[map_key],
+                        "num_actions": 4,
+                        "feature_dim": 12,
+                        "started": f"2026-02-{started_day:02d} 09:30:00",
+                    },
+                )
                 write_json(run_dir / "log.json", rounds)
                 started_day += 1
     return selected
 
 
 # ───────── 평가 ─────────
+
 
 def vehicle_waits(rng: np.random.Generator, n_vehicles: int, mean_wait: float) -> np.ndarray:
     """차량별 대기시간(초). 한 번도 멈추지 않은 차량이 섞여 있고, 시뮬레이터처럼 1초 단위다."""
@@ -189,8 +208,14 @@ def _methods_of(eval_set_key: str) -> list[str]:
     if eval_set_key.endswith("_program"):
         return ["teamsignal"]
     if eval_set_key.startswith("run_ny/"):
-        return ["fixed", "maxpressure", "colight_ny_trained_valid_best", "colight_6x6_trained_valid_best",
-                "2_hop_colight_6x6_trained_valid_best", "2_hop_colight_ny_trained_valid_best"]
+        return [
+            "fixed",
+            "maxpressure",
+            "colight_ny_trained_valid_best",
+            "colight_6x6_trained_valid_best",
+            "2_hop_colight_6x6_trained_valid_best",
+            "2_hop_colight_ny_trained_valid_best",
+        ]
     return ["fixed", "maxpressure", "colight_valid_best", "2_hop_colight_valid_best"]
 
 
@@ -230,33 +255,38 @@ def write_evaluation(root: Path, seed: int, selected: dict[tuple[str, str, int],
                     rng = rng_for(seed, "eval", key, method_key, demand_name, train_seed, offset_seed)
                     target = BASE_WAIT_S[map_key] * factor * demand_factor * float(rng.lognormal(0, 0.05))
                     if train_seed:
-                        target *= 1.04      # 학습 시드마다 조금 다른 모델
+                        target *= 1.04  # 학습 시드마다 조금 다른 모델
                     result = outcome(rng, map_key=map_key, total=total, mean_wait=target)
                     waits = vehicle_waits(rng, int(result["inserted"]), target)
                     mean_wait = round(float(waits.mean(dtype=np.float64)), 3)
                     travel_time = round(FREE_TRAVEL_S[map_key] + 1.15 * mean_wait, 3)
 
-                    suffix = f"_offset{offset_seed}" if offset_seed is not None else (
-                        f"_train{train_seed}_round{train_round}" if learned else "")
+                    suffix = (
+                        f"_offset{offset_seed}"
+                        if offset_seed is not None
+                        else (f"_train{train_seed}_round{train_round}" if learned else "")
+                    )
                     waits_path = eval_dir / "waiting" / method_key / f"{demand_name}{suffix}.npy"
                     waits_path.parent.mkdir(parents=True, exist_ok=True)
                     np.save(waits_path, waits)
-                    rows.append({
-                        "method": method_key,
-                        "name": METHOD_LABEL[family],
-                        "train_seed": "" if train_seed is None else train_seed,
-                        "round": "" if train_round is None else train_round,
-                        "demand": demand_name,
-                        "offset_seed": "" if offset_seed is None else offset_seed,
-                        "checkpoint": f"{weights_dir(root, trained_on, family, train_seed)}/best.pt" if learned else "",
-                        "avg_waiting_time_s": mean_wait,
-                        "avg_travel_speed_kmh": result["speed_kmh"],
-                        "paper_travel_time_s": round(travel_time - 0.1 * FREE_TRAVEL_S[map_key], 3),
-                        "avg_travel_time_s": travel_time,
-                        "vehicles_inserted": result["inserted"],
-                        "vehicles_finished": result["finished"],
-                        "vehicles_not_inserted": result["not_inserted"],
-                    })
+                    rows.append(
+                        {
+                            "method": method_key,
+                            "name": METHOD_LABEL[family],
+                            "train_seed": "" if train_seed is None else train_seed,
+                            "round": "" if train_round is None else train_round,
+                            "demand": demand_name,
+                            "offset_seed": "" if offset_seed is None else offset_seed,
+                            "checkpoint": f"{weights_dir(root, trained_on, family, train_seed)}/best.pt" if learned else "",
+                            "avg_waiting_time_s": mean_wait,
+                            "avg_travel_speed_kmh": result["speed_kmh"],
+                            "paper_travel_time_s": round(travel_time - 0.1 * FREE_TRAVEL_S[map_key], 3),
+                            "avg_travel_time_s": travel_time,
+                            "vehicles_inserted": result["inserted"],
+                            "vehicles_finished": result["finished"],
+                            "vehicles_not_inserted": result["not_inserted"],
+                        }
+                    )
         write_csv(eval_dir / "runs.csv", RUNS_HEADER, rows)
         write_json(eval_dir / "summary.json", {"summary": _summarize(rows)})
         n_runs += len(rows)

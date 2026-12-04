@@ -5,10 +5,10 @@ with team_eval as (
 
     select
         runs.eval_run_id,
-        'team_eval'                                             as suite,
-        'evaluation'                                            as run_purpose,
+        'team_eval' as suite,
+        'evaluation' as run_purpose,
         runs.eval_set_key,
-        runs.method_key                                         as source_method_key,
+        runs.method_key as source_method_key,
         eval_sets.map_key,
         eval_sets.demand_kind,
         runs.demand_name,
@@ -17,22 +17,22 @@ with team_eval as (
         case
             when controllers.family = 'max_pressure' then eval_sets.mp_interval_s
             when controllers.family in ('colight', 'twohop_colight') then 5
-        end                                                     as decision_interval_s,
+        end as decision_interval_s,
         runs.train_seed,
         runs.train_round,
         runs.checkpoint_path,
         runs.offset_seed,
-        null::integer                                           as sumo_seed,
+        null::integer as sumo_seed,
         -- 강남 맵에서 팀 환경은 유턴 연결을 어느 신호에도 넣지 않는다(항상 적색).
         -- 관측 프로그램은 프로그램에 적힌 대로 움직인다.
         case
             when eval_sets.map_key <> 'realmap_fix' then null
             when controllers.family = 'observed_program' then 'as_programmed'
             else 'env'
-        end                                                     as uturn_rule,
-        false                                                   as keeps_empty_phase_slots,
-        null::numeric                                           as input_clip,
-        false                                                   as drops_twohop_neighbors,
+        end as uturn_rule,
+        false as keeps_empty_phase_slots,
+        null::numeric as input_clip,
+        false as drops_twohop_neighbors,
         runs.avg_waiting_time_s,
         runs.avg_travel_speed_kmh,
         runs.avg_travel_time_s,
@@ -49,23 +49,23 @@ gangnam_diag as (
 
     select
         eval_run_id,
-        'gangnam_diag'                                          as suite,
+        'gangnam_diag' as suite,
         run_purpose,
-        'gangnam_diag'                                          as eval_set_key,
-        method                                                  as source_method_key,
-        'realmap_fix'                                           as map_key,
-        'team'                                                  as demand_kind,
-        regexp_replace(route_file, '\.rou\.xml$', '')           as demand_name,
+        'gangnam_diag' as eval_set_key,
+        method as source_method_key,
+        'realmap_fix' as map_key,
+        'team' as demand_kind,
+        regexp_replace(route_file, '\.rou\.xml$', '') as demand_name,
         family,
         trained_on_map,
         case
             when family = 'max_pressure' then mp_interval_s
             else 5
-        end                                                     as decision_interval_s,
+        end as decision_interval_s,
         train_seed,
-        null::integer                                           as train_round,
+        null::integer as train_round,
         checkpoint_path,
-        null::integer                                           as offset_seed,
+        null::integer as offset_seed,
         sumo_seed,
         uturn_rule,
         keeps_empty_phase_slots,
@@ -73,7 +73,7 @@ gangnam_diag as (
         drops_twohop_neighbors,
         avg_waiting_time_s,
         avg_travel_speed_kmh,
-        null::numeric                                           as avg_travel_time_s,
+        null::numeric as avg_travel_time_s,
         vehicles_inserted,
         vehicles_finished,
         vehicles_not_inserted

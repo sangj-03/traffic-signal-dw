@@ -12,9 +12,9 @@ halts as (
     select
         eval_run_id,
         intersection_id,
-        count(*)::integer                               as n_snapshots,
-        round(avg(halted_vehicles), 1)                  as mean_halted_vehicles,
-        max(halted_vehicles)                            as max_halted_vehicles,
+        count(*)::integer as n_snapshots,
+        round(avg(halted_vehicles), 1) as mean_halted_vehicles,
+        max(halted_vehicles) as max_halted_vehicles,
         -- 마지막 10분 평균. 전체 평균보다 크면 끝까지 쌓이고 있었다는 뜻이다.
         round(avg(halted_vehicles) filter (where sim_time_s > 3000), 1) as mean_halted_last_10min
     from {{ ref('fct_gangnam_signal_halts') }}
@@ -24,8 +24,8 @@ halts as (
 
 select
     signals.eval_run_id,
-    {{ surrogate_key(["'realmap_fix'", 'signals.tl_id']) }}         as intersection_id,
-    cardinality(string_to_array(signals.phase_names, ','))          as n_phases,
+    {{ surrogate_key(["'realmap_fix'", 'signals.tl_id']) }} as intersection_id,
+    cardinality(string_to_array(signals.phase_names, ',')) as n_phases,
     signals.phase_names,
     signals.longest_hold_s,
     halts.n_snapshots,
@@ -34,5 +34,6 @@ select
     halts.mean_halted_last_10min
 from signals
 left join halts
-    on halts.eval_run_id = signals.eval_run_id
-    and halts.intersection_id = {{ surrogate_key(["'realmap_fix'", 'signals.tl_id']) }}
+    on
+        signals.eval_run_id = halts.eval_run_id
+        and halts.intersection_id = {{ surrogate_key(["'realmap_fix'", 'signals.tl_id']) }}

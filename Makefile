@@ -5,6 +5,10 @@ DASH_PY := .venv-dash/bin/python
 DBT := cd dbt && ../.venv/bin/dbt
 ENV := set -a && . ./.env && set +a
 AIRFLOW := docker compose --profile airflow
+AIRFLOW_IMAGE := $(shell sed -n 's/^FROM //p' airflow/Dockerfile)
+# 검사 도구의 판(.pre-commit-config.yaml · CI와 같게)
+RUFF_VERSION := 0.17.6
+SQLFLUFF_VERSION := 4.6.0
 
 # make collect MINUTES=1 처럼 바꿔 쓴다
 MINUTES  ?= 15
@@ -12,9 +16,11 @@ INTERVAL ?= 3
 
 .PHONY: help init-env up down migrate roles load status build test docs all psql \
         collect pipeline freshness verify-incremental predict predict-status schedule \
+        backup restore-check backup-status lint fmt dag-check \
         airflow-build airflow-up airflow-down airflow-ps airflow-unpause airflow-pause airflow-trigger airflow-runs \
         dashboard-env dashboard export figures test-dashboard test-ingest \
-        sample demo demo-test demo-dashboard demo-figures demo-psql demo-clean publish-check
+        sample demo demo-test demo-dashboard demo-figures demo-psql demo-clean publish-check readme-stats \
+        setup quickstart
 
 help:
 	@grep -E '^[a-z-]+:.*##' Makefile | sed -E 's/:.*## /\t/' | expand -t 22
@@ -23,6 +29,15 @@ help:
 
 init-env: ## .env에 비어 있는 비밀 값을 만들어 채우기(값은 화면에 찍지 않는다)
 	$(PY) -m ingest init-env
+
+setup: ## 처음 받은 저장소 준비: .env(없을 때만 .env.example에서) · 가상환경 둘(없을 때만) · 비어 있는 비밀 값
+	@test -f .env || cp .env.example .env
+	@test -d .venv || (uv venv -q .venv --python 3.12 && uv pip install -q --python $(PY) -r requirements.txt)
+	@test -d .venv-dash || $(MAKE) -s dashboard-env
+	$(PY) -m ingest init-env
+
+quickstart: setup ## 처음부터 예시 자료로 끝까지: setup → PostgreSQL → make demo (그다음 make demo-dashboard)
+	$(MAKE) -s up demo
 
 up: ## PostgreSQL 띄우기
 	docker compose up -d --wait
@@ -79,6 +94,18 @@ verify-incremental: ## 증분으로 쌓은 관측 표가 처음부터 다시 만
 schedule: ## 앞으로 7일의 수집 시각(08시 매일 + 12일 주기로 도는 두 번)
 	$(PY) airflow/dags/collect_times.py
 
+# ───────── 백업 ─────────
+# 수집 원본은 다시 받을 수 없다. 프로젝트 폴더 밖(기본: 옆 폴더 <이름>-backup)에 떠 둔다. 자세한 것은 docs/runbook.md 5절.
+
+backup: ## lake 사본 맞추기 + DB 덤프(웨어하우스 · Airflow 기록) + 오래된 덤프 정리
+	$(PY) -m tools.backup run
+
+restore-check: ## 가장 최근 덤프를 일회용 PostgreSQL에 풀어 보고 표 · 줄 수 대조(복원 시험)
+	$(PY) -m tools.backup restore-check
+
+backup-status: ## 마지막 백업 시각과 크기(36시간 넘으면 경고)
+	$(PY) -m tools.backup status
+
 # ───────── 신호 예측 ─────────
 
 predict: ## 신호 예측: 아직 채점하지 않은 기록 구간을 채점하고 계획표를 다시 만든 뒤 예측 마트까지(RESCORE=1이면 모두 다시 채점)
@@ -134,6 +161,9 @@ figures: ## 문서에 넣는 그림을 대시보드와 같은 코드로 만들�
 test-dashboard: ## 대시보드 검사: 화면마다, 고를 수 있는 조건마다 끝까지 그려지는가
 	$(DASH_PY) -m pytest -q dashboard/tests
 
+readme-stats: ## README의 숫자 칸을 창고와 코드에서 다시 세어 채우기(CHECK=1이면 다를 때 실패만)
+	$(ENV) && $(PY) -m tools.readme_stats $(if $(CHECK),--check,)
+
 
 # ───────── 예시 자료(원본 폴더 없이 돌려 보기) ─────────
 # 지어낸 값으로 만든 자료(sample/out)를 다른 DB에 넣어 전 과정을 돌린다. 창고 DB와 lake는 건드리지 않는다.
@@ -180,3 +210,21 @@ demo-clean: ## 예시 자료와 그 DB 지우기
 
 publish-check: ## 올라갈 파일에 비밀 값 · 계정 이름 · 팀 자산이 섞이지 않았는지 훑기(docs/publish-checklist.md)
 	$(PY) -m tools.publish_check
+
+# ───────── 코드 검사 ─────────
+
+lint: ## 파이썬(ruff) · dbt SQL(sqlfluff) 검사. 고치지 않고 보기만(CI의 lint 작업과 같다)
+	uvx ruff@$(RUFF_VERSION) check .
+	uvx ruff@$(RUFF_VERSION) format --check .
+	uvx --from sqlfluff==$(SQLFLUFF_VERSION) sqlfluff lint dbt
+
+fmt: ## 위 검사가 스스로 고칠 수 있는 것을 고치기
+	uvx ruff@$(RUFF_VERSION) check --fix .
+	uvx ruff@$(RUFF_VERSION) format .
+	uvx --from sqlfluff==$(SQLFLUFF_VERSION) sqlfluff fix dbt
+
+dag-check: ## DAG를 운영과 같은 Airflow 이미지에서 읽어 보고 모양 확인(DB · 네트워크 없이, CI의 dag 작업과 같다)
+	docker run --rm --network none \
+	  -v "$(CURDIR)/airflow/dags:/opt/airflow/dags:ro" \
+	  -v "$(CURDIR)/airflow/check_dag.py:/opt/check_dag.py:ro" \
+	  $(AIRFLOW_IMAGE) python /opt/check_dag.py

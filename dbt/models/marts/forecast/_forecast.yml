@@ -13,11 +13,13 @@ models:
         description: 기본 키. (채점, 동작, 녹색 시작 시각)을 묶어 만든다.
         data_tests: [unique, not_null]
       - name: model_name
-        description: tod_plan(시간대 계획표) · last_plan(비교 기준 — 직전 구간의 계획 그대로).
+        description: >
+          tod_plan(시간대 계획표) · last_plan(비교 기준 — 직전 구간의 계획 그대로) ·
+          pooled_plan(비교 모델 — 같은 시간대를 본 여러 날을 모은 계획표).
         data_tests:
           - accepted_values:
               arguments:
-                values: [tod_plan, last_plan]
+                values: [tod_plan, last_plan, pooled_plan]
       - name: session_no
         description: 채점한 기록 구간.
         data_tests: [not_null]
@@ -116,3 +118,142 @@ models:
               arguments:
                 min_value: 0
                 max_value: 23
+
+  - name: mart_signal_plan_changes
+    description: >
+      시간대 계획표에서 칸(판 · 요일 종류 · 시 · 교차로 · 방향 · 동작)의 계획이 바뀐 때마다 한 줄.
+      스냅숏 snap_signal_plan(SCD2)에서 읽는다. 기록은 2026-12-05부터이고, 같은 칸을 다시 받아 계획을 새로 맞출 때 생긴다.
+      예: 12/4 13시에 어긋난 교차로 4곳(docs/incidents.md 장애 1)의 평일 13시 칸이 다음 수집 뒤 얼마나 바뀌는지.
+    columns:
+      - name: plan_change_id
+        description: 기본 키.
+        data_tests: [unique, not_null]
+      - name: changed_at
+        description: 새 계획을 쓰기 시작한 때(스냅숏을 찍은 시각).
+        data_tests: [not_null]
+      - name: day_type
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [weekday, weekend]
+      - name: previous_source_date
+        description: 앞 계획을 배운 날.
+      - name: source_date
+        description: 새 계획을 배운 날.
+      - name: cycle_change_s
+        description: 주기의 바뀐 양(초).
+      - name: phase_shift_s
+        description: 녹색 시작 위상의 바뀐 양(초, −주기/2 ~ +주기/2). 주기가 1초 넘게 바뀌었으면 비어 있다.
+      - name: green_change_s
+        description: 녹색 시간의 바뀐 양(초).
+      - name: is_material_change
+        description: 주기 2초 · 위상 5초 · 녹색 3초 가운데 하나라도 넘게 바뀌었으면 true.
+
+  - name: mart_forecast_cell
+    description: >
+      칸(모델 × 교차로 × 요일 종류 × 시) 하나의 성적. 시는 녹색이 켜진 시각(한국 시간)의 시다.
+      전체 중앙값 하나로는 안 보이는 것 — 어느 칸이 아직 하루만 맞혀 봤는지, 어느 칸이 늘 한쪽으로 치우치는지 — 을 본다.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [model_name, itst_id, day_type, hour]
+    columns:
+      - name: forecast_cell_id
+        description: 기본 키.
+        data_tests: [unique, not_null]
+      - name: model_name
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [tod_plan, last_plan, pooled_plan]
+      - name: hour
+        data_tests:
+          - in_range:
+              arguments:
+                min_value: 0
+                max_value: 23
+      - name: n_days_predicted
+        description: 그 칸을 예측해 채점한 날 수. 1이면 아직 한 번뿐이라 성적을 믿기 이르다.
+      - name: coverage_pct
+        description: 그 칸의 녹색 시작 가운데 예측이 있었던 비율(%).
+        data_tests:
+          - in_range:
+              arguments:
+                min_value: 0
+                max_value: 100
+      - name: median_signed_error_s
+        description: 부호 있는 오차의 중앙값(초). 0에서 멀면 그 칸의 예측이 한쪽으로 치우쳐 있다(계획이 바뀌었을 수 있다).
+
+  - name: mart_forecast_uncertainty
+    description: >
+      모델 성적의 95% 신뢰구간(날 블록 붓스트랩)과, 두 모델이 모두 예측한 녹색 시작에서 견준 차이.
+      subject는 모델 이름이거나 "기준 − 비교"(mae_diff_s가 양수면 비교 모델이 더 정확하다).
+      날이 5일보다 적으면 구간을 내지 않는다. 방법은 모델 SQL 첫머리.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [subject, metric]
+    columns:
+      - name: uncertainty_id
+        description: 기본 키.
+        data_tests: [unique, not_null]
+      - name: metric
+        description: mae_s(평균 절대 오차, 초) · within_2s_pct(2초 안 비율, %) · mae_diff_s(평균 절대 오차의 차이, 초).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [mae_s, within_2s_pct, mae_diff_s]
+      - name: n_days
+        description: 값을 낸 날 수(다시 뽑는 단위).
+        data_tests: [not_null]
+      - name: n_resamples
+        description: 다시 뽑은 횟수. 날이 모자라 구간을 내지 않았으면 0.
+
+  - name: mart_signal_regularity
+    description: >
+      칸(교차로 × 방향 × 동작 × 날 × 시)마다 하루 안에서 주기 · 녹색 시간이 얼마나 일정한가. 사분위 범위(IQR, 가운데 절반이 퍼진 폭)가
+      2초 안이고 주기를 5번 넘게 봤으면 고정 계획으로 본다. 차량을 감지해 바뀌는 신호는 IQR이 넓고, 시간대 계획표가 맞히기 어렵다.
+      날 사이에 계획이 바뀐 것은 불규칙으로 세지 않는다(그것은 mart_signal_plan_changes가 본다).
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [itst_id, direction_code, movement_code, green_date, hour]
+    columns:
+      - name: regularity_cell_id
+        description: 기본 키.
+        data_tests: [unique, not_null]
+      - name: hour
+        data_tests:
+          - in_range:
+              arguments:
+                min_value: 0
+                max_value: 23
+      - name: cycle_iqr_s
+        description: 주기의 사분위 범위(초).
+        data_tests:
+          - in_range:
+              arguments:
+                min_value: 0
+      - name: is_fixed_time
+        description: 주기 IQR 2초 안 · 주기 5번 넘게 봄.
+
+unit_tests:
+  - name: plan_changes_fold_phase_on_the_circle
+    model: mart_signal_plan_changes
+    description: >
+      칸마다 앞 판과의 차이를 낸다. 위상은 원 위의 차이라 150초 → 10초(주기 160초)는 +20초다.
+      주기가 1초 넘게 바뀌면 위상 차이는 비우고, 작은 바뀜(위상 1초 · 녹색 0.5초)은 큰 바뀜으로 치지 않는다. 첫 판은 줄이 없다.
+    given:
+      - input: ref('snap_signal_plan')
+        rows:
+          - {model_version: v1, day_type: weekday, hour: 13, itst_id: 3002, direction_code: et, movement_code: St, cycle_s: 160, phase_s: 150, green_s: 40, source_date: "2026-11-26", dbt_valid_from: "2026-12-05 02:00:00+09"}
+          - {model_version: v1, day_type: weekday, hour: 13, itst_id: 3002, direction_code: et, movement_code: St, cycle_s: 160, phase_s: 10, green_s: 40, source_date: "2026-12-14", dbt_valid_from: "2026-12-14 13:20:00+09"}
+          - {model_version: v1, day_type: weekday, hour: 13, itst_id: 3021, direction_code: st, movement_code: St, cycle_s: 160, phase_s: 30, green_s: 40, source_date: "2026-11-26", dbt_valid_from: "2026-12-05 02:00:00+09"}
+          - {model_version: v1, day_type: weekday, hour: 13, itst_id: 3021, direction_code: st, movement_code: St, cycle_s: 140, phase_s: 30, green_s: 40, source_date: "2026-12-14", dbt_valid_from: "2026-12-14 13:20:00+09"}
+          - {model_version: v1, day_type: weekday, hour: 13, itst_id: 2212, direction_code: et, movement_code: Lt, cycle_s: 160, phase_s: 10, green_s: 30, source_date: "2026-11-26", dbt_valid_from: "2026-12-05 02:00:00+09"}
+          - {model_version: v1, day_type: weekday, hour: 13, itst_id: 2212, direction_code: et, movement_code: Lt, cycle_s: 160, phase_s: 11, green_s: 30.5, source_date: "2026-12-14", dbt_valid_from: "2026-12-14 13:20:00+09"}
+    expect:
+      rows:
+        - {itst_id: 3002, cycle_change_s: "0.0", phase_shift_s: "20.0", green_change_s: "0.0", is_material_change: true}
+        - {itst_id: 3021, cycle_change_s: "-20.0", phase_shift_s: null, green_change_s: "0.0", is_material_change: true}
+        - {itst_id: 2212, cycle_change_s: "0.0", phase_shift_s: "1.0", green_change_s: "0.5", is_material_change: false}

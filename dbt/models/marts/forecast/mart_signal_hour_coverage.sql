@@ -19,8 +19,8 @@ fetches as (
     select
         fetched_date,
         fetched_hour,
-        {{ forecast_day_type('fetched_date') }}                     as day_type,
-        count(*)                                                    as n_fetches,
+        {{ forecast_day_type('fetched_date') }} as day_type,
+        count(*) as n_fetches,
         extract(epoch from max(fetched_at) - min(fetched_at)) / 60.0 as minutes
     from {{ ref('fct_signal_fetch') }}
     group by fetched_date, fetched_hour
@@ -32,11 +32,11 @@ observed as (
 
     select
         day_type,
-        fetched_hour                                                as hour,
-        count(*)                                                    as n_days,
-        round(sum(minutes)::numeric, 1)                             as observed_minutes,
-        min(fetched_date)                                           as first_date,
-        max(fetched_date)                                           as last_date
+        fetched_hour as hour,
+        count(*) as n_days,
+        round(sum(minutes)::numeric, 1) as observed_minutes,
+        min(fetched_date) as first_date,
+        max(fetched_date) as last_date
     from fetches
     group by day_type, fetched_hour
 
@@ -47,8 +47,8 @@ plans as (
     select
         day_type,
         hour,
-        count(*)                                                    as n_plan_movements,
-        count(distinct itst_id)                                     as n_plan_intersections
+        count(*) as n_plan_movements,
+        count(distinct itst_id) as n_plan_intersections
     from {{ source('ml', 'signal_plan') }}
     where model_version = '{{ var("forecast_model_version") }}'
     group by day_type, hour
@@ -58,12 +58,12 @@ plans as (
 select
     day_types.day_type,
     hours.hour,
-    coalesce(observed.n_days, 0)                                    as n_days,
-    coalesce(observed.observed_minutes, 0)                          as observed_minutes,
+    coalesce(observed.n_days, 0) as n_days,
+    coalesce(observed.observed_minutes, 0) as observed_minutes,
     observed.first_date,
     observed.last_date,
-    coalesce(plans.n_plan_movements, 0)                             as n_plan_movements,
-    coalesce(plans.n_plan_intersections, 0)                         as n_plan_intersections
+    coalesce(plans.n_plan_movements, 0) as n_plan_movements,
+    coalesce(plans.n_plan_intersections, 0) as n_plan_intersections
 from day_types
 cross join hours
 left join observed using (day_type, hour)

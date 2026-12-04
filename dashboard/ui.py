@@ -1,4 +1,5 @@
 """화면 공통 부품: 자료 읽기(캐시), 그림과 표의 묶음, 맵 · 교통량 고르기."""
+
 from __future__ import annotations
 
 from collections.abc import Iterable
@@ -44,7 +45,8 @@ def formatted(frame: pd.DataFrame, *, digits: dict[str, int] | None = None, defa
         if kind in "iu":
             formats[column] = "{:,d}"
         elif kind == "f":
-            formats[column] = "{:,.%df}" % (digits or {}).get(column, default_digits)
+            places = (digits or {}).get(column, default_digits)
+            formats[column] = f"{{:,.{places}f}}"
     return frame.style.format(formats, na_rep="")
 
 
@@ -95,9 +97,7 @@ class Scope:
 
     def of(self, frame: pd.DataFrame) -> pd.DataFrame:
         return frame[
-            (frame["map_key"] == self.map_key)
-            & (frame["demand_kind"] == self.demand_kind)
-            & (frame["uturn_rule"] == self.uturn_rule)
+            (frame["map_key"] == self.map_key) & (frame["demand_kind"] == self.demand_kind) & (frame["uturn_rule"] == self.uturn_rule)
         ]
 
     @property
@@ -141,3 +141,58 @@ def pick_scope(summary: pd.DataFrame, *, key: str) -> Scope:
         key=f"{key}_rule_{map_key}_{demand_kind}",
     )
     return Scope(map_key, str(maps.loc[map_key, "map_label"]), demand_kind, uturn_rule)
+
+
+# ───────────────────────── 운영 상태(모든 화면 맨 위) ─────────────────────────
+FRESH_WARN_HOURS = 15  # dbt 소스 최신성 경고와 같은 기준(dbt/models/sources.yml)
+BACKUP_WARN_HOURS = 36  # tools/backup.py의 STALE_AFTER와 같은 기준
+
+
+def load_optional(name: str) -> pd.DataFrame | None:
+    """없을 수도 있는 자료를 읽는다. 예전에 내보낸 파일이거나 아직 만들지 않은 마트면 None."""
+    try:
+        return load(name)
+    except Exception:
+        return None
+
+
+def _kst(value) -> str:
+    return pd.Timestamp(value).tz_convert("Asia/Seoul").strftime("%m-%d %H:%M")
+
+
+def status_lines() -> tuple[list[str], list[str]]:
+    """경고 띠에 쓸 줄: (실패, 경고). 창고(DB)에서 바로 읽을 때만 본다(내보낸 파일의 알림은 그때의 것이라)."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    if data.source_kind() != "db":
+        return errors, warnings
+    alerts = load_optional("alerts_recent")
+    if alerts is not None and not alerts.empty:
+        recent = alerts[alerts["is_last_24h"].astype(bool) & alerts["severity"].isin(["error", "warning"])]
+        for row in recent.itertuples():
+            repeat = f" ({int(row.n_times)}번째)" if row.n_times > 1 else ""
+            (errors if row.severity == "error" else warnings).append(f"{_kst(row.last_raised_at)} {row.message}{repeat}")
+    if not data.is_sample():
+        fresh = load_optional("freshness")
+        if fresh is not None and not fresh.empty and pd.notna(fresh.iloc[0]["hours_ago"]):
+            if float(fresh.iloc[0]["hours_ago"]) > FRESH_WARN_HOURS:
+                warnings.append(
+                    f"마지막으로 받은 신호가 {float(fresh.iloc[0]['hours_ago']):.0f}시간 전입니다. 예약 수집이 한 번 넘게 빠졌습니다."
+                )
+        backup = load_optional("backup_latest")
+        if backup is not None:
+            if backup.empty:
+                warnings.append("백업 기록이 없습니다(make backup).")
+            elif float(backup.iloc[0]["hours_ago"]) > BACKUP_WARN_HOURS:
+                warnings.append(f"마지막 백업이 {float(backup.iloc[0]['hours_ago']):.0f}시간 전입니다(make backup-status).")
+    return errors, warnings
+
+
+def status_banner() -> None:
+    """24시간 안의 실패 · 경고 알림, 오래된 수집, 오래된 백업을 맨 위에 띄운다. 아무 일 없으면 그리지 않는다."""
+    errors, warnings = status_lines()
+    where = "\n\n자세한 것은 '수집 상태' 화면의 알림 표에 있습니다."
+    if errors:
+        st.error("최근 24시간의 실패\n\n" + "\n".join(f"- {line}" for line in errors) + where)
+    if warnings:
+        st.warning("확인할 것\n\n" + "\n".join(f"- {line}" for line in warnings) + (where if not errors else ""))

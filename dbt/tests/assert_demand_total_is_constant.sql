@@ -3,9 +3,9 @@
 
 select
     demand_set_id,
-    count(distinct demand_vehicles)     as n_distinct_totals,
-    min(demand_vehicles)                as min_total,
-    max(demand_vehicles)                as max_total
+    count(distinct demand_vehicles) as n_distinct_totals,
+    min(demand_vehicles) as min_total,
+    max(demand_vehicles) as max_total
 from {{ ref('fct_eval_run') }}
 group by demand_set_id
 having count(distinct demand_vehicles) > 1

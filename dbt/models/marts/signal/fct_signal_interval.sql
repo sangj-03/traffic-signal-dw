@@ -56,15 +56,15 @@ intervals as (
         movement_code,
         interval_no,
         signal_state,
-        min(transmitted_at)     as first_seen_at,
-        max(transmitted_at)     as last_seen_at,
-        count(*)                as n_observations,
+        min(transmitted_at) as first_seen_at,
+        max(transmitted_at) as last_seen_at,
+        count(*) as n_observations,
         -- 이 구간의 마지막 관측이 알려 준 끝 시각. 남은 시간을 모르거나 0이면 빈 값으로 둔다
         -- (황색 동안 0만 보내는 제어기가 있어서, 0은 "곧 끝난다"는 뜻으로만 읽힌다).
         (array_agg(
             case when remaining_s > 0 then transmitted_at + remaining_s * interval '1 second' end
             order by transmitted_at desc
-        ))[1]                   as announced_end_at
+        ))[1] as announced_end_at
     from numbered
     group by session_no, itst_id, direction_code, movement_code, interval_no, signal_state
 
@@ -74,8 +74,8 @@ with_previous as (
 
     select
         *,
-        lag(last_seen_at) over movement         as previous_last_seen_at,
-        lag(announced_end_at) over movement     as previous_announced_end_at
+        lag(last_seen_at) over movement as previous_last_seen_at,
+        lag(announced_end_at) over movement as previous_announced_end_at
     from intervals
     window movement as (
         partition by session_no, itst_id, direction_code, movement_code
@@ -125,19 +125,19 @@ select
     signal_state,
     start_at,
     end_at,
-    round(extract(epoch from end_at - start_at)::numeric, 1)    as duration_s,
-    start_at is not null and end_at is not null                 as is_complete,
+    round(extract(epoch from end_at - start_at)::numeric, 1) as duration_s,
+    start_at is not null and end_at is not null as is_complete,
     start_source,
     start_window_s,
     -- 끝 시각(= 다음 구간의 시작)을 추정한 방법과 그 창
     lead(start_source) over (
         partition by session_no, itst_id, direction_code, movement_code
         order by interval_no
-    )                                                           as end_source,
+    ) as end_source,
     lead(start_window_s) over (
         partition by session_no, itst_id, direction_code, movement_code
         order by interval_no
-    )                                                           as end_window_s,
+    ) as end_window_s,
     first_seen_at,
     last_seen_at,
     n_observations

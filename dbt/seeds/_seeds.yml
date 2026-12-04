@@ -76,11 +76,52 @@ seeds:
 
   - name: public_holidays
     description: >
-      공휴일. 신호 예측이 요일 종류(평일 · 주말)를 가를 때 공휴일을 주말로 센다.
-      실시간 신호를 받기 시작한 2026-11-26 뒤의 공휴일만 둔다. 수집을 더 이어 가면 그 기간의 공휴일을 확인해 더한다.
+      공휴일(관공서의 공휴일과 대체공휴일). 신호 예측이 요일 종류(평일 · 주말)를 가를 때 공휴일을 주말로 센다.
+      실시간 신호를 받기 시작한 2026-11-26부터 2027-12-31까지. 2027년은 우주항공청 「2027년 월력요항」(2026-06-29 발표)으로 확인했다
+      (노동절 · 제헌절이 2026년부터 관공서 공휴일, 일요일과 겹치는 날을 빼면 72일). 2028년 것은 2027년 6월 발표를 보고 더한다.
+      토 · 일과 겹치는 공휴일도 이름을 남기려고 적어 둔다(요일 종류는 같다).
     columns:
       - name: holiday_date
         description: 날짜.
         data_tests: [unique, not_null]
       - name: holiday_name
         description: 이름.
+
+  - name: acknowledged_issues
+    description: >
+      확인한 문제. 원인을 알고 기록까지 남긴 문제를 여기에 적으면, 늘 뜨는 경고가 되지 않도록 해당 검사가 그 부분을 뺀다
+      (늘 뜨는 경고는 새 경고를 가린다). 새 문제는 그대로 경고로 뜬다. 장애 기록은 docs/incidents.md.
+      signal_timing은 교차로와 시간 구간, crossroad_coordinates는 교차로만 적는다(구간이 비어 있으면 늘).
+    config:
+      column_types:
+        itst_id: integer
+        starts_at: timestamptz
+        ends_at: timestamptz
+        acknowledged_on: date
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [issue_id, check_name, itst_id]
+    columns:
+      - name: issue_id
+        description: 문제 번호. INC-#은 장애 기록(docs/incidents.md), SRC-#은 원본 자료의 알려진 결함.
+        data_tests: [not_null]
+      - name: check_name
+        description: 이 문제를 빼는 검사. signal_timing(assert_signal_timing_is_plausible) · crossroad_coordinates(assert_crossroad_coordinates_are_in_seoul).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [signal_timing, crossroad_coordinates]
+      - name: itst_id
+        description: 교차로 번호.
+        data_tests: [not_null]
+      - name: starts_at
+        description: 문제가 있던 구간의 시작. 비어 있으면 시각과 상관없이 늘.
+      - name: ends_at
+        description: 그 끝.
+      - name: acknowledged_on
+        description: 확인하고 적은 날.
+        data_tests: [not_null]
+      - name: note
+        description: 무엇이 문제였는지 한 줄.

@@ -38,7 +38,7 @@ sources:
 
   - name: ops
     schema: ops
-    description: 적재 이력.
+    description: 적재 이력과 운영 기록(알림 · 백업).
     tables:
       - name: load_file
         description: 적재한 원본 파일 1개(종류, 상대 경로, sha256, 줄 수).
@@ -47,12 +47,27 @@ sources:
             data_tests: [unique, not_null]
       - name: load_batch
         description: 적재 실행 1회.
+      - name: alert
+        description: >
+          파이프라인이 스스로 남긴 알림 1건(작업 실패, 늦어서 건너뛴 수집, dbt 경고 · 실패, 최신성).
+          python -m ingest alert / alert-dbt가 쓴다. 표 정의는 sql/migrations/0003_ops_alerts.sql.
+        columns:
+          - name: alert_id
+            data_tests: [unique, not_null]
+          - name: fingerprint
+            data_tests: [not_null]
+      - name: backup_run
+        description: 백업 1회(tools/backup.py). 대시보드의 "마지막 백업"이 읽는다.
+        columns:
+          - name: backup_id
+            data_tests: [unique, not_null]
 
   - name: ml
     schema: ml
     description: >
       신호 예측(python -m predict)이 쓰는 표. 기록 구간마다 시간대 계획표 모델(tod_plan)과
-      비교 기준(last_plan)을 채점한 결과와, 지금까지의 자료로 맞춘 계획표를 둔다. 표 정의는 sql/migrations/0002_predict.sql.
+      비교 모델 둘(last_plan · pooled_plan)을 채점한 결과와, 지금까지의 자료로 맞춘 계획표를 둔다.
+      표 정의는 sql/migrations/0002_predict.sql(pooled_plan은 0004).
     tables:
       - name: forecast_run
         description: 기록 구간 1개를 모델 1개로 채점한 것. 모델은 그 구간이 시작되기 전에 끝난 자료로만 맞춘다.
@@ -64,7 +79,7 @@ sources:
               - not_null
               - accepted_values:
                   arguments:
-                    values: [tod_plan, last_plan]
+                    values: [tod_plan, last_plan, pooled_plan]
           - name: test_session_start
             data_tests: [not_null]
       - name: forecast_green_error

@@ -3,6 +3,7 @@
 README와 문서에 넣는 그림을 화면과 같은 코드(dashboard/charts.py)로 만든다.
 기본 폴더는 docs/img. 자료는 대시보드와 같은 곳(DB 또는 내보낸 파일)에서 읽는다.
 """
+
 from __future__ import annotations
 
 import sys
@@ -35,7 +36,7 @@ def build_all() -> dict[str, alt.TopLevelMixin]:
     grid = pick(summary, "12x12", "random")
     figures["compare_means_12x12"] = charts.controller_means(grid, styles, interval="ci95", log_scale=True)
     figures["compare_by_demand_12x12"] = charts.waiting_by_demand(pick(by_demand, "12x12", "random"), styles, log_scale=True)
-    baseline = grid.loc[grid["family"] == "colight", "controller_label"].iloc[0]
+    baseline = grid.loc[grid["family"] == "colight", "controller_label"].iloc[0]  # noqa: F841 (아래 query 문자열의 @baseline이 읽는다)
     figures["compare_paired_12x12"] = charts.paired_differences(
         pick(pairs, "12x12", "random").query("controller_b_label == @baseline"), styles, symlog=True
     )

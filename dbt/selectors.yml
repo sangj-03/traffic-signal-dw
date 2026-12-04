@@ -2,6 +2,8 @@
 #   signal_pipeline   정해진 시각의 수집 뒤에 돌리는 것. 실시간 신호에서 나오는 모델과 그 검사만 다시 만든다.
 #                     평가 · 학습 쪽 모델은 원본이 바뀌지 않으므로 건드리지 않고, 값이 비싼 대조 검사(tag:audit)는 뺀다.
 #                     신호 예측의 마트(tag:forecast)도 뺀다. 그것은 채점(python -m predict score)이 끝난 뒤에 만든다.
+#                     확인한 문제 표(seed acknowledged_issues)는 넣는다. 고치면 다음 실행부터 검사에 반영된다.
+#                     적재 현황 마트(mart_load_inventory)도 넣는다. 적재 이력에서 바로 세는 표라 매 실행 맞춰야 한다(전에는 빠져 있어 늘 한 박자 늦었다).
 #   forecast          채점 뒤에 돌리는 것. 신호 예측의 마트와 그 검사, ml 스키마의 소스 검사.
 selectors:
   - name: signal_pipeline
@@ -11,6 +13,10 @@ selectors:
         - method: source
           value: raw.tdata_signal_fetches
           children: true
+        - method: fqn
+          value: acknowledged_issues
+        - method: fqn
+          value: mart_load_inventory
         - exclude:
             - method: tag
               value: audit

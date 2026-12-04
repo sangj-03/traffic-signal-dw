@@ -2,6 +2,7 @@
 
 비밀 값은 화면에 찍지 않는다. 무엇을 만들었는지만 이름으로 알려 준다.
 """
+
 from __future__ import annotations
 
 import base64
@@ -15,7 +16,7 @@ PLACEHOLDERS = {"", "change-me"}
 
 
 def _token() -> str:
-    return secrets.token_hex(24)            # 영문 소문자와 숫자뿐이라 접속 주소(URL)에 그대로 넣을 수 있다
+    return secrets.token_hex(24)  # 영문 소문자와 숫자뿐이라 접속 주소(URL)에 그대로 넣을 수 있다
 
 
 def _fernet_key() -> str:
@@ -23,11 +24,11 @@ def _fernet_key() -> str:
 
 
 GENERATORS = {
-    "POSTGRES_PASSWORD": _token,            # 웨어하우스 계정
-    "READER_PASSWORD": _token,              # 읽기 전용 계정(대시보드)
-    "AIRFLOW_DB_PASSWORD": _token,          # Airflow 메타데이터 계정
-    "AIRFLOW_FERNET_KEY": _fernet_key,      # Airflow가 저장하는 접속 정보 암호화
-    "AIRFLOW_JWT_SECRET": _token,           # Airflow 구성 요소 사이 인증
+    "POSTGRES_PASSWORD": _token,  # 웨어하우스 계정
+    "READER_PASSWORD": _token,  # 읽기 전용 계정(대시보드)
+    "AIRFLOW_DB_PASSWORD": _token,  # Airflow 메타데이터 계정
+    "AIRFLOW_FERNET_KEY": _fernet_key,  # Airflow가 저장하는 접속 정보 암호화
+    "AIRFLOW_JWT_SECRET": _token,  # Airflow 구성 요소 사이 인증
 }
 
 

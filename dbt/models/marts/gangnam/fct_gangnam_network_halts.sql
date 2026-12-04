@@ -22,10 +22,10 @@ uturn_lanes as (
 select
     signal_halts.eval_run_id,
     signal_halts.snapshot_no,
-    min(signal_halts.sim_time_s)                as sim_time_s,
-    sum(signal_halts.halted_vehicles)::integer  as halted_vehicles,
-    max(signal_halts.halted_vehicles)           as max_halted_at_one_signal,
-    max(uturn_lanes.halted_on_uturn_lanes)      as halted_on_uturn_lanes
+    min(signal_halts.sim_time_s) as sim_time_s,
+    sum(signal_halts.halted_vehicles)::integer as halted_vehicles,
+    max(signal_halts.halted_vehicles) as max_halted_at_one_signal,
+    max(uturn_lanes.halted_on_uturn_lanes) as halted_on_uturn_lanes
 from signal_halts
 inner join uturn_lanes using (eval_run_id, snapshot_no)
 group by signal_halts.eval_run_id, signal_halts.snapshot_no

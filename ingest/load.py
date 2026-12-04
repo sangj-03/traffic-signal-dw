@@ -1,4 +1,5 @@
 """원본 폴더를 훑어 새 파일과 내용이 바뀐 파일만 raw에 넣는다."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -64,8 +65,13 @@ def run_load(conn: psycopg.Connection, roots: Mapping[str, Path] | Path, only: s
                 try:
                     with conn.transaction(), conn.cursor() as cur:
                         file_id = claim_file(
-                            cur, batch_id=result.batch_id, kind=source.kind, rel_path=rel_path,
-                            sha256=sha256_file(path), size_bytes=stat.st_size, mtime=stat.st_mtime,
+                            cur,
+                            batch_id=result.batch_id,
+                            kind=source.kind,
+                            rel_path=rel_path,
+                            sha256=sha256_file(path),
+                            size_bytes=stat.st_size,
+                            mtime=stat.st_mtime,
                         )
                         if file_id is None:
                             result.skipped += 1
@@ -82,12 +88,27 @@ def run_load(conn: psycopg.Connection, roots: Mapping[str, Path] | Path, only: s
                     # 오류 문구에 절대 경로가 들어 있을 수 있어 같은 규칙으로 지운다
                     result.errors.append(f"{source.kind} {rel_path}: {type(exc).__name__}: {scrub(str(exc))}")
     except BaseException:
-        finish_batch(conn, result.batch_id, status="failed", seen=result.seen, loaded=result.loaded,
-                     skipped=result.skipped, failed=result.failed, rows=result.rows, message="중단됨")
+        finish_batch(
+            conn,
+            result.batch_id,
+            status="failed",
+            seen=result.seen,
+            loaded=result.loaded,
+            skipped=result.skipped,
+            failed=result.failed,
+            rows=result.rows,
+            message="중단됨",
+        )
         raise
     finish_batch(
-        conn, result.batch_id, status="success" if result.failed == 0 else "failed",
-        seen=result.seen, loaded=result.loaded, skipped=result.skipped, failed=result.failed,
-        rows=result.rows, message="\n".join(result.errors[:20]) or None,
+        conn,
+        result.batch_id,
+        status="success" if result.failed == 0 else "failed",
+        seen=result.seen,
+        loaded=result.loaded,
+        skipped=result.skipped,
+        failed=result.failed,
+        rows=result.rows,
+        message="\n".join(result.errors[:20]) or None,
     )
     return result

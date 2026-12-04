@@ -10,8 +10,8 @@ with signals as (
 select
     signals.eval_run_id,
     {{ surrogate_key(["'realmap_fix'", 'signals.tl_id']) }} as intersection_id,
-    share.key::integer                                      as phase_no,
+    share.key::integer as phase_no,
     split_part(signals.phase_names, ',', share.key::integer + 1) as phase_name,
-    (share.value #>> '{}')::numeric                         as time_share
+    (share.value #>> '{}')::numeric as time_share
 from signals
 cross join lateral jsonb_each(signals.phase_share) as share (key, value)

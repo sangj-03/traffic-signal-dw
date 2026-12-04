@@ -1,0 +1,6 @@
+dbt/target
+dbt/target-demo
+dbt/logs
+dbt/dbt_packages
+# 일반 검사 정의({% test %} 블록)는 dbt가 부를 때에만 SQL이 되는 매크로라, dbt 없이 Jinja만 푸는 sqlfluff로는 제대로 읽히지 않는다
+dbt/tests/generic

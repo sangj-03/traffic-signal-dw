@@ -1,6 +1,6 @@
 """신호 예측 모델과 채점 — 순수 함수만(DB를 모른다).
 
-두 모델을 같은 방법으로 채점한다.
+세 모델을 같은 방법으로 채점한다.
 
   tod_plan   시간대 계획표. 차량 동작(교차로 · 진입 방향 · 직진/좌회전)마다, 요일 종류(평일 · 주말)와 시(0~23시)마다
              그 시간대를 본 가장 최근 날의 주기 · 녹색 시작 위상 · 녹색 시간 · 황색 시간을 기억해 두고,
@@ -8,6 +8,10 @@
              그것도 없으면 맞히지 않는다(범위 밖).
   last_plan  비교 기준. 시간대를 가리지 않고, 그 동작을 본 가장 최근 기록 구간의 계획을 그대로 쓴다.
              "신호는 하루 종일 같은 계획으로 돈다"고 보는 셈이다.
+  pooled_plan  두 번째 비교 모델. tod_plan과 같은 시간대 칸을 쓰되, 가장 최근 날 하나가 아니라 그 시간대를 본 여러 날을 모은다
+             (주기가 가장 최근 날과 같은 날만. 위상은 날마다의 위상을 원 위에서 평균, 녹색 · 황색 시간은 중앙값).
+             계획이 날마다 같다면 날이 쌓일수록 추정의 흔들림이 줄어 tod_plan보다 낫고, 계획이 바뀌면 옛 위상이 섞여 나빠진다.
+             tod_plan이 "가장 최근 날만" 쓰는 선택이 맞는지 확인하려고 함께 채점한다. 날이 하나뿐인 칸에서는 tod_plan과 같다.
 
 위상은 한국 시간 자정부터 센 초를 주기로 나눈 나머지다. 시간대마다 정해진 계획으로 도는 신호라면 같은 시각의 위상이
 날마다 같다(2026-12-04 확인: 11/26과 12/4의 13시, 주기가 그대로였던 12곳의 녹색 시작이 중앙값 0.7초 차이).
@@ -20,6 +24,7 @@
                  아무렇게나 찍으면 절댓값의 평균이 주기의 1/4(160초 주기면 40초)이다.
   신호 색 맞힘   관측된 순간마다 예측한 색(녹색 · 황색 · 적색)이 관측과 같았는가.
 """
+
 from __future__ import annotations
 
 import math
@@ -27,18 +32,19 @@ from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
+from itertools import pairwise
 
 import numpy as np
 
-MovementKey = tuple[int, str, str]          # (교차로 번호, 진입 방향 코드, 동작 코드 St · Lt)
+MovementKey = tuple[int, str, str]  # (교차로 번호, 진입 방향 코드, 동작 코드 St · Lt)
 
 WEEKDAY, WEEKEND = "weekday", "weekend"
 DAY_TYPES = (WEEKDAY, WEEKEND)
-MODEL_NAMES = ("tod_plan", "last_plan")
+MODEL_NAMES = ("tod_plan", "last_plan", "pooled_plan")
 STATES = ("green", "yellow", "red")
 
-MIN_GREENS = 3                      # 한 시간대의 계획을 잡는 데 필요한 녹색 시작 수(그날 그 시간대에서)
-CYCLE_RANGE = (40.0, 300.0)         # 이어진 녹색 시작 간격 가운데 주기로 믿는 범위(녹색을 하나 놓친 간격 등을 거른다)
+MIN_GREENS = 3  # 한 시간대의 계획을 잡는 데 필요한 녹색 시작 수(그날 그 시간대에서)
+CYCLE_RANGE = (40.0, 300.0)  # 이어진 녹색 시작 간격 가운데 주기로 믿는 범위(녹색을 하나 놓친 간격 등을 거른다)
 YELLOW_RANGE = (0.5, 10.0)
 DEFAULT_YELLOW_S = 3.0
 
@@ -56,15 +62,16 @@ PARAMS = {
 
 # ───────── 자료 ─────────
 
+
 @dataclass(frozen=True)
 class GreenStart:
     """녹색 한 번의 시작. duration_s는 끝까지 본 녹색에만 있다."""
 
     key: MovementKey
     session_start: datetime
-    at: float                       # 유닉스 초
-    sod: float                      # 한국 시간 자정부터 초
-    day: date                       # 한국 날짜
+    at: float  # 유닉스 초
+    sod: float  # 한국 시간 자정부터 초
+    day: date  # 한국 날짜
     duration_s: float | None = None
     start_source: str | None = None  # announced(남은 시간으로 계산) · midpoint(두 관측의 가운데)
 
@@ -92,11 +99,11 @@ class StateObservation:
 @dataclass(frozen=True)
 class Plan:
     cycle_s: float
-    phase_s: float                  # [0, cycle_s)
+    phase_s: float  # [0, cycle_s)
     green_s: float | None
     yellow_s: float
     n_greens: int
-    spread: float                   # 0이면 녹색 시작이 매번 같은 위상, 1에 가까울수록 흩어짐
+    spread: float  # 0이면 녹색 시작이 매번 같은 위상, 1에 가까울수록 흩어짐
     source_day: date
     source_session_start: datetime
 
@@ -104,7 +111,7 @@ class Plan:
 @dataclass(frozen=True)
 class GreenScore:
     green: GreenStart
-    basis: str                      # same_day_type · other_day_type · latest_session · none
+    basis: str  # same_day_type · other_day_type · latest_session · none
     plan: Plan | None
     error_s: float | None
 
@@ -118,6 +125,7 @@ class StateScore:
 
 
 # ───────── 기본 계산 ─────────
+
 
 def day_type(day: date, holidays: Collection[date] = frozenset()) -> str:
     """토 · 일 · 공휴일은 주말, 나머지는 평일."""
@@ -153,15 +161,14 @@ def cycle_gaps(greens: Iterable[GreenStart]) -> list[tuple[GreenStart, float]]:
     gaps: list[tuple[GreenStart, float]] = []
     for items in by_run.values():
         items.sort(key=lambda g: g.at)
-        for previous, current in zip(items, items[1:]):
+        for previous, current in pairwise(items):
             gap = current.at - previous.at
             if CYCLE_RANGE[0] <= gap <= CYCLE_RANGE[1]:
                 gaps.append((current, gap))
     return gaps
 
 
-def estimate_plan(greens: list[GreenStart], gaps: list[float], yellows: list[float],
-                  fallback_yellow_s: float | None = None) -> Plan | None:
+def estimate_plan(greens: list[GreenStart], gaps: list[float], yellows: list[float], fallback_yellow_s: float | None = None) -> Plan | None:
     """동작 하나의 녹색 시작 몇 개와, 그 교차로의 녹색 시작 간격들로 계획 하나를 잡는다. 자료가 모자라면 None."""
     if len(greens) < MIN_GREENS or not gaps:
         return None
@@ -198,11 +205,11 @@ def _yellow_fallbacks(yellows: Iterable[Yellow]) -> dict[MovementKey, float]:
 
 # ───────── 모델 맞추기 ─────────
 
-TodKey = tuple[MovementKey, str, int]       # (동작, 요일 종류, 시)
+TodKey = tuple[MovementKey, str, int]  # (동작, 요일 종류, 시)
 
 
-def fit_tod_plans(greens: list[GreenStart], yellows: list[Yellow], holidays: Iterable[date] = ()) -> dict[TodKey, Plan]:
-    """시간대 계획표. 시간대마다 그 시간대를 본 가장 최근 날의 자료만 쓴다(계획이 바뀌면 바로 따라간다)."""
+def _daily_plans(greens: list[GreenStart], yellows: list[Yellow], holidays: Iterable[date] = ()) -> dict[TodKey, dict[date, Plan]]:
+    """시간대(동작 × 요일 종류 × 시)마다, 그 시간대를 본 날마다 따로 잡은 계획. 자료가 모자란 날은 빠진다."""
     holidays = frozenset(holidays)
 
     def bucket(key: MovementKey, sod: float, day: date) -> tuple[MovementKey, str, int, date]:
@@ -211,7 +218,7 @@ def fit_tod_plans(greens: list[GreenStart], yellows: list[Yellow], holidays: Ite
     greens_by: dict[tuple, list[GreenStart]] = defaultdict(list)
     for green in greens:
         greens_by[bucket(green.key, green.sod, green.day)].append(green)
-    gaps_by: dict[tuple, list[float]] = defaultdict(list)          # 교차로 단위: (교차로, 요일 종류, 시, 날)
+    gaps_by: dict[tuple, list[float]] = defaultdict(list)  # 교차로 단위: (교차로, 요일 종류, 시, 날)
     for green, gap in cycle_gaps(greens):
         key, kind, hour, day = bucket(green.key, green.sod, green.day)
         gaps_by[(key[0], kind, hour, day)].append(gap)
@@ -220,18 +227,46 @@ def fit_tod_plans(greens: list[GreenStart], yellows: list[Yellow], holidays: Ite
         yellows_by[bucket(yellow.key, yellow.sod, yellow.day)].append(yellow.duration_s)
     fallback = _yellow_fallbacks(yellows)
 
-    days_by_slot: dict[TodKey, set[date]] = defaultdict(set)
-    for key, kind, hour, day in greens_by:
-        days_by_slot[(key, kind, hour)].add(day)
+    plans: dict[TodKey, dict[date, Plan]] = defaultdict(dict)
+    for (key, kind, hour, day), day_greens in greens_by.items():
+        plan = estimate_plan(
+            day_greens, gaps_by.get((key[0], kind, hour, day), []), yellows_by.get((key, kind, hour, day), []), fallback.get(key)
+        )
+        if plan is not None:
+            plans[(key, kind, hour)][day] = plan
+    return dict(plans)
+
+
+def fit_tod_plans(greens: list[GreenStart], yellows: list[Yellow], holidays: Iterable[date] = ()) -> dict[TodKey, Plan]:
+    """시간대 계획표. 시간대마다 그 시간대를 본 가장 최근 날의 자료만 쓴다(계획이 바뀌면 바로 따라간다)."""
+    return {slot: by_day[max(by_day)] for slot, by_day in _daily_plans(greens, yellows, holidays).items()}
+
+
+def fit_pooled_plans(greens: list[GreenStart], yellows: list[Yellow], holidays: Iterable[date] = ()) -> dict[TodKey, Plan]:
+    """비교 모델: 시간대마다 그 시간대를 본 여러 날의 계획을 모은다.
+
+    위상은 자정부터 센 초를 주기로 나눈 나머지라 주기가 다른 날끼리는 섞을 수 없다(주기가 바뀌었다면 계획이 바뀐 것이기도 하다).
+    그래서 가장 최근 날과 주기가 같은 날만 모은다. 날마다 같은 무게로 센다(녹색이 많이 잡힌 날이 이기지 않게).
+    """
     plans: dict[TodKey, Plan] = {}
-    for slot, days in days_by_slot.items():
-        for day in sorted(days, reverse=True):
-            key, kind, hour = slot
-            plan = estimate_plan(greens_by[slot + (day,)], gaps_by.get((key[0], kind, hour, day), []),
-                                 yellows_by.get(slot + (day,), []), fallback.get(key))
-            if plan is not None:
-                plans[slot] = plan
-                break
+    for slot, by_day in _daily_plans(greens, yellows, holidays).items():
+        latest = by_day[max(by_day)]
+        same = [plan for plan in by_day.values() if plan.cycle_s == latest.cycle_s]
+        if len(same) == 1:
+            plans[slot] = latest
+            continue
+        phase, spread = circular_phase((plan.phase_s for plan in same), latest.cycle_s)
+        green_values = [plan.green_s for plan in same if plan.green_s is not None]
+        plans[slot] = Plan(
+            cycle_s=latest.cycle_s,
+            phase_s=phase,
+            green_s=float(np.median(green_values)) if green_values else None,
+            yellow_s=float(np.median([plan.yellow_s for plan in same])),
+            n_greens=sum(plan.n_greens for plan in same),
+            spread=spread,
+            source_day=latest.source_day,
+            source_session_start=latest.source_session_start,
+        )
     return plans
 
 
@@ -240,7 +275,7 @@ def fit_last_plans(greens: list[GreenStart], yellows: list[Yellow]) -> dict[Move
     by_run: dict[tuple[MovementKey, datetime], list[GreenStart]] = defaultdict(list)
     for green in greens:
         by_run[(green.key, green.session_start)].append(green)
-    gaps_by: dict[tuple[int, datetime], list[float]] = defaultdict(list)     # 교차로 단위
+    gaps_by: dict[tuple[int, datetime], list[float]] = defaultdict(list)  # 교차로 단위
     for green, gap in cycle_gaps(greens):
         gaps_by[(green.key[0], green.session_start)].append(gap)
     fallback = _yellow_fallbacks(yellows)

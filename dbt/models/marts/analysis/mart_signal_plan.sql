@@ -13,7 +13,7 @@ sessions as (
 
     select
         session_no,
-        started_at          as session_start_at,
+        started_at as session_start_at,
         session_minutes
     from {{ ref('dim_signal_session') }}
 
@@ -24,11 +24,12 @@ by_intersection as (
     select
         session_no,
         itst_id,
-        count(*)                                                        as n_cycles,
-        count(distinct (direction_code, movement_code))                 as n_movements,
-        percentile_cont(0.5) within group (order by cycle_s)            as median_cycle_s,
-        percentile_cont(0.1) within group (order by cycle_s)            as p10_cycle_s,
-        percentile_cont(0.9) within group (order by cycle_s)            as p90_cycle_s,
+        count(*) as n_cycles,
+        -- 두 열을 묶어(행 생성자) 서로 다른 짝을 센다. 괄호를 빼면 PostgreSQL에서 오류라 검사기의 자동 수정을 막는다.
+        count(distinct (direction_code, movement_code)) as n_movements,  -- noqa: ST08, LT01, LT06
+        percentile_cont(0.5) within group (order by cycle_s) as median_cycle_s,
+        percentile_cont(0.1) within group (order by cycle_s) as p10_cycle_s,
+        percentile_cont(0.9) within group (order by cycle_s) as p90_cycle_s,
         percentile_cont(0.5) within group (order by green_s) filter (where movement_code = 'St') as median_through_green_s,
         percentile_cont(0.5) within group (order by green_s) filter (where movement_code = 'Lt') as median_left_green_s
     from cycles
@@ -44,13 +45,14 @@ select
     intersections.itst_name,
     by_intersection.n_cycles,
     by_intersection.n_movements,
-    round(by_intersection.median_cycle_s::numeric, 1)           as median_cycle_s,
-    round(by_intersection.p10_cycle_s::numeric, 1)              as p10_cycle_s,
-    round(by_intersection.p90_cycle_s::numeric, 1)              as p90_cycle_s,
-    round(by_intersection.median_through_green_s::numeric, 1)   as median_through_green_s,
-    round(by_intersection.median_left_green_s::numeric, 1)      as median_left_green_s
+    round(by_intersection.median_cycle_s::numeric, 1) as median_cycle_s,
+    round(by_intersection.p10_cycle_s::numeric, 1) as p10_cycle_s,
+    round(by_intersection.p90_cycle_s::numeric, 1) as p90_cycle_s,
+    round(by_intersection.median_through_green_s::numeric, 1) as median_through_green_s,
+    round(by_intersection.median_left_green_s::numeric, 1) as median_left_green_s
 from by_intersection
 inner join sessions using (session_no)
 left join {{ ref('dim_intersection') }} as intersections
-    on intersections.map_key = 'realmap_fix'
-    and intersections.itst_id = by_intersection.itst_id
+    on
+        intersections.map_key = 'realmap_fix'
+        and by_intersection.itst_id = intersections.itst_id

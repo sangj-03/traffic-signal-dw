@@ -10,7 +10,9 @@ with fetches as (
 
 files as (
 
-    select file_id, rel_path
+    select
+        file_id,
+        rel_path
     from {{ source('ops', 'load_file') }}
 
 ),
@@ -19,18 +21,18 @@ sessions as (
 
     select
         session_no,
-        min(fetched_at)                                                 as started_at,
-        max(fetched_at)                                                 as ended_at,
-        min(file_id)                                                    as first_file_id,
-        count(distinct file_id)                                         as n_files,
-        count(*)                                                        as n_fetches,
-        round(avg(gap_s), 2)                                            as avg_gap_s,
-        max(gap_s)                                                      as max_gap_s,
-        sum(n_messages)                                                 as n_messages,
-        sum(n_new_messages)                                             as n_new_messages,
+        min(fetched_at) as started_at,
+        max(fetched_at) as ended_at,
+        min(file_id) as first_file_id,
+        count(distinct file_id) as n_files,
+        count(*) as n_fetches,
+        round(avg(gap_s), 2) as avg_gap_s,
+        max(gap_s) as max_gap_s,
+        sum(n_messages) as n_messages,
+        sum(n_new_messages) as n_new_messages,
         count(*) filter (where n_messages <> {{ var('signal_intersections') }}) as n_incomplete_fetches,
         round(sum(avg_delay_s * n_messages) / nullif(sum(n_messages), 0), 2) as avg_delay_s,
-        max(max_delay_s)                                                as max_delay_s
+        max(max_delay_s) as max_delay_s
     from fetches
     group by session_no
 
@@ -40,7 +42,7 @@ select
     sessions.session_no,
     sessions.started_at,
     sessions.ended_at,
-    (sessions.started_at at time zone 'Asia/Seoul')::date               as session_date,
+    (sessions.started_at at time zone 'Asia/Seoul')::date as session_date,
     extract(hour from sessions.started_at at time zone 'Asia/Seoul')::integer as start_hour,
     round(extract(epoch from sessions.ended_at - sessions.started_at)::numeric / 60.0, 1) as session_minutes,
     -- 수집기가 정해진 시각에 받은 것(collector)인지, 그전에 손으로 남긴 기록(recording)인지
@@ -50,7 +52,7 @@ select
     case
         when files.rel_path like 'lake/%'
             then round(100.0 * sessions.n_fetches / {{ var('planned_fetches_per_window') }}, 1)
-    end                                                                 as fetches_vs_plan_pct,
+    end as fetches_vs_plan_pct,
     sessions.avg_gap_s,
     sessions.max_gap_s,
     sessions.n_messages,
@@ -60,4 +62,4 @@ select
     sessions.avg_delay_s,
     sessions.max_delay_s
 from sessions
-left join files on files.file_id = sessions.first_file_id
+left join files on sessions.first_file_id = files.file_id

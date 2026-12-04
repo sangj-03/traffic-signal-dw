@@ -8,8 +8,18 @@
 with rebuilt as (
 
     select
-        state_obs_id, fetch_id, file_id, itst_id, direction_code, movement_code,
-        transmitted_at, fetched_at, signal_state, status_name, remaining_s, is_remaining_unknown
+        state_obs_id,
+        fetch_id,
+        file_id,
+        itst_id,
+        direction_code,
+        movement_code,
+        transmitted_at,
+        fetched_at,
+        signal_state,
+        status_name,
+        remaining_s,
+        is_remaining_unknown
     from (
         select
             *,
@@ -27,12 +37,40 @@ with rebuilt as (
 stored as (
 
     select
-        state_obs_id, fetch_id, file_id, itst_id, direction_code, movement_code,
-        transmitted_at, fetched_at, signal_state, status_name, remaining_s, is_remaining_unknown
+        state_obs_id,
+        fetch_id,
+        file_id,
+        itst_id,
+        direction_code,
+        movement_code,
+        transmitted_at,
+        fetched_at,
+        signal_state,
+        status_name,
+        remaining_s,
+        is_remaining_unknown
     from {{ ref('fct_signal_state_obs') }}
 
 )
 
-(select 'rebuilt_only' as side, * from (select * from rebuilt except select * from stored) as missing)
+(
+    select
+        'rebuilt_only' as side,
+        *
+    from (
+        select * from rebuilt
+        except
+        select * from stored
+    ) as missing
+)
 union all
-(select 'stored_only' as side, * from (select * from stored except select * from rebuilt) as extra)
+(
+    select
+        'stored_only' as side,
+        *
+    from (
+        select * from stored
+        except
+        select * from rebuilt
+    ) as extra
+)

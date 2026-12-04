@@ -1,4 +1,5 @@
 """강남 맵 진단: 유턴 연결을 다루는 규칙만 바꿔 다시 돌린 실행."""
+
 from __future__ import annotations
 
 import pandas as pd
@@ -21,10 +22,7 @@ if gangnam.empty:
     st.stop()
 rules = [rule for rule in UTURN_RULE_ORDER if rule in set(gangnam["uturn_rule"])]
 
-st.markdown(
-    "| 규칙 | 뜻 |\n|---|---|\n"
-    + "\n".join(f"| {UTURN_RULE_SHORT[rule]} | {UTURN_RULE_LABEL[rule]} |" for rule in rules)
-)
+st.markdown("| 규칙 | 뜻 |\n|---|---|\n" + "\n".join(f"| {UTURN_RULE_SHORT[rule]} | {UTURN_RULE_LABEL[rule]} |" for rule in rules))
 
 # ───────── 그림 1: 규칙 × 방식 ─────────
 st.subheader("규칙에 따른 평균 대기시간")

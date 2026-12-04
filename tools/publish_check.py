@@ -15,6 +15,7 @@
 
 사람이 판단해야 하는 것(수치와 그림의 공개 범위 등)은 docs/publish-checklist.md에 있다.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -28,15 +29,29 @@ from pathlib import Path
 import pathspec
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-PRIVATE_TERMS_FILE = "handoff/private_terms.txt"       # 저장소에 올리지 않는 폴더에 둔다
+PRIVATE_TERMS_FILE = "handoff/private_terms.txt"  # 저장소에 올리지 않는 폴더에 둔다
 MAX_BYTES = 1_000_000
 BINARY_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf", ".woff", ".woff2"}
 FORBIDDEN_SUFFIXES = {
-    ".pt", ".pth", ".ckpt", ".onnx", ".pkl", ".npy", ".npz",           # 가중치 · 배열
-    ".sumocfg", ".zip", ".tar", ".gz", ".7z",                          # 시나리오 · 압축
-    ".parquet", ".jsonl", ".db", ".sqlite", ".dump",                   # 내보낸 집계 · 수집 기록 · DB
+    ".pt",
+    ".pth",
+    ".ckpt",
+    ".onnx",
+    ".pkl",
+    ".npy",
+    ".npz",  # 가중치 · 배열
+    ".sumocfg",
+    ".zip",
+    ".tar",
+    ".gz",
+    ".7z",  # 시나리오 · 압축
+    ".parquet",
+    ".jsonl",
+    ".db",
+    ".sqlite",
+    ".dump",  # 내보낸 집계 · 수집 기록 · DB
 }
-FORBIDDEN_ENDINGS = (".net.xml", ".rou.xml")                           # 도로망 · 교통량
+FORBIDDEN_ENDINGS = (".net.xml", ".rou.xml")  # 도로망 · 교통량
 SECRET_KEY_PATTERN = re.compile(r"PASSWORD|SECRET|TOKEN|KEY")
 # 문서와 시험 코드에서 자리만 채우는 이름
 PLACEHOLDER_ACCOUNTS = {"someone", "someone-else", "tester", "user", "username", "runner", "name", "you", "me"}
@@ -60,10 +75,15 @@ class Finding:
 def publishable_files(root: Path) -> list[Path]:
     """저장소에 올라갈 파일. git 저장소면 git에게 묻고, 아니면 .gitignore를 직접 읽는다."""
     if (root / ".git").exists():
-        listed = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-            check=True, capture_output=True,
-        ).stdout.decode("utf-8").split("\0")
+        listed = (
+            subprocess.run(
+                ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                check=True,
+                capture_output=True,
+            )
+            .stdout.decode("utf-8")
+            .split("\0")
+        )
         return sorted(root / name for name in listed if name and (root / name).is_file())
     ignore_file = root / ".gitignore"
     lines = ignore_file.read_text(encoding="utf-8").splitlines() if ignore_file.exists() else []
@@ -184,8 +204,10 @@ def main(argv: list[str] | None = None) -> int:
     files = publishable_files(root)
     findings = scan(root)
     n_secrets, n_terms = len(secret_values(root)), len(private_terms(root / PRIVATE_TERMS_FILE))
-    print(f"올라갈 파일 {len(files)}개, {sum(path.stat().st_size for path in files) / 1e6:.1f} MB "
-          f"(대조한 비밀 값 {n_secrets}개, 비공개 낱말 {n_terms}개)")
+    print(
+        f"올라갈 파일 {len(files)}개, {sum(path.stat().st_size for path in files) / 1e6:.1f} MB "
+        f"(대조한 비밀 값 {n_secrets}개, 비공개 낱말 {n_terms}개)"
+    )
     for check, label in CHECK_LABELS.items():
         mine = [finding for finding in findings if finding.check == check]
         print(f"  {label:14s} {'없음' if not mine else f'{len(mine)}곳'}")

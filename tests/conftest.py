@@ -3,6 +3,7 @@
 통합 검사는 실제 PostgreSQL에 일회용 데이터베이스를 만들어 돌린다(끝나면 지운다).
 PostgreSQL에 연결할 수 없으면 통합 검사만 건너뛴다.
 """
+
 from __future__ import annotations
 
 import dataclasses
@@ -56,8 +57,12 @@ def write_source_tree(root: Path) -> Path:
         encoding="utf-8",
     )
     (eval_dir / "summary.json").write_text(
-        json.dumps({"summary": {"fixed": {"name": "Fixed-time", "episodes": 1, "avg_waiting_time_s": 120.5}},
-                    "made_by": "/home/someone/code/evaluate.py"}),
+        json.dumps(
+            {
+                "summary": {"fixed": {"name": "Fixed-time", "episodes": 1, "avg_waiting_time_s": 120.5}},
+                "made_by": "/home/someone/code/evaluate.py",
+            }
+        ),
         encoding="utf-8",
     )
     np.save(eval_dir / "waiting/fixed/seed_0001_offset1.npy", np.array([0.0, 120.5, 241.0], dtype=np.float32))
@@ -73,17 +78,20 @@ def write_source_tree(root: Path) -> Path:
     train = root / "team_eval/run_team/runs/average_queue/seed0"
     train.mkdir(parents=True)
     (train / "run.json").write_text(json.dumps({"model": "average_queue", "seed": 0, "rounds": 2}), encoding="utf-8")
-    (train / "log.json").write_text(json.dumps([{"round": 0, "valid": {"wait": 50.0}}, {"round": 1, "valid": {"wait": 45.0}}]), encoding="utf-8")
+    (train / "log.json").write_text(
+        json.dumps([{"round": 0, "valid": {"wait": 50.0}}, {"round": 1, "valid": {"wait": 45.0}}]), encoding="utf-8"
+    )
 
     api = root / "realmap/api_raw"
     api.mkdir(parents=True)
     (api / "rec_20261126.jsonl").write_text(
         json.dumps({"fetch_ms": 1795000000000, "rows": [{"itstId": "1", "ntStsgStatNm": "stop-And-Remain"}]}) + "\n"
-        "\n"
-        + json.dumps({"fetch_ms": 1795000002000, "rows": [{"itstId": "1"}, {"itstId": "2"}]}) + "\n",
+        "\n" + json.dumps({"fetch_ms": 1795000002000, "rows": [{"itstId": "1"}, {"itstId": "2"}]}) + "\n",
         encoding="utf-8",
     )
-    (api / "crossroad_map.json").write_text(json.dumps([{"itstId": "1", "itstNm": "가"}, {"itstId": "2", "itstNm": "나"}]), encoding="utf-8")
+    (api / "crossroad_map.json").write_text(
+        json.dumps([{"itstId": "1", "itstNm": "가"}, {"itstId": "2", "itstNm": "나"}]), encoding="utf-8"
+    )
     (root / "realmap/realmap_1_tl_links_matched.csv").write_text("tl,itstId,api_dir\nA,1,nt\n", encoding="utf-8")
 
     scenario = root / "team_eval/run_team/scenario/6x6"

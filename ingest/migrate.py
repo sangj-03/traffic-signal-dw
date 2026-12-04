@@ -1,4 +1,5 @@
 """표 정의(sql/migrations/*.sql)를 번호 순서대로 한 번씩만 적용한다."""
+
 from __future__ import annotations
 
 from pathlib import Path

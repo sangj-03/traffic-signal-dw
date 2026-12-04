@@ -1,12 +1,53 @@
 # 교통신호 제어 실험 데이터 웨어하우스
 
-강화학습 교통신호 제어 연구(대학 캡스톤 팀 프로젝트)의 **시뮬레이션 실험 결과**와 **실제 교차로 신호 기록**을
-한곳에 모아, 다시 돌려도 같은 결과가 나오는 파이프라인으로 분석용 표와 대시보드까지 만드는 저장소입니다.
+[![CI](https://github.com/sangj-03/traffic-signal-dw/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sangj-03/traffic-signal-dw/actions/workflows/ci.yml)
 
-실험 결과는 흩어진 CSV · JSON · NPY · XML 파일에서, 실제 신호는 서울시 공개 API를 하루 세 번 받아서 들어옵니다.
-"어느 제어 방식이 어느 조건에서 대기시간을 얼마나 줄였나"에 SQL 한 번으로 답하는 표가 나오고,
-그 사이의 모든 단계(수집, 적재, 정제, 모델링, 검사)가 코드와 검사로 남아 있습니다.
-받은 신호로는 API를 부르지 않은 시각의 신호를 예측하고, 수집할 때마다 그 예측을 앞선 자료만으로 채점합니다.
+*A reproducible data warehouse (PostgreSQL · dbt · Airflow · Streamlit) that joins a university team's traffic-signal-control
+simulation results with real signal timings collected three times a day from Seoul's open API, and scores its own signal-timing
+forecasts using only earlier data.*
+
+- **무엇을.** 강화학습 교통신호 연구(대학 캡스톤 팀)의 흩어진 실험 결과 파일과, 서울 강남 교차로 16곳의 실제 신호(공개 API)를 한 창고에 모읍니다.
+- **어떻게.** 수집 → 적재(다시 돌려도 안전) → dbt로 층을 나눈 모델링과 검사 → 신호 예측 · 채점 → 대시보드.
+  Airflow가 하루 세 번 돌리고, 문제가 생기면 알림 표에 남겨 대시보드 맨 위에 띄웁니다.
+- **무엇이 나왔나(2026-12-05 기준).** 실제 신호는 시간대마다 정해진 계획을 거의 그대로 따랐습니다. 처음 채점한 15분 구간에서
+  녹색이 켜지는 순간을 중앙값 1.14초 차이로 맞혔습니다(직전 계획을 그대로 쓰면 32.96초). 다만 같은 구간에서 16곳 가운데 4곳은
+  계획이 바뀌어 45초 안팎 빗나갔고([장애 1](docs/incidents.md)), 예측해 본 날이 아직 하루뿐이라 신뢰구간은 없습니다.
+
+![대시보드: 제어 방식 비교 · 교차로 한 곳의 신호 흐름 · 신호 예측 채점 · 수집 기록](docs/img/dashboard.gif)
+
+## 3줄로 돌려 보기
+
+Docker와 [uv](https://docs.astral.sh/uv/)만 있으면 됩니다. 원본 자료와 API 키 없이, 구조가 같고 값은 지어낸 예시 자료로 전 과정이 돕니다.
+
+```bash
+git clone https://github.com/sangj-03/traffic-signal-dw.git && cd traffic-signal-dw
+make quickstart        # .env · 가상환경 → PostgreSQL → 예시 자료로 적재 · dbt build(검사 포함) · 예측 채점
+make demo-dashboard    # 대시보드: http://127.0.0.1:58502 (포트는 이 컴퓨터 안에서만 열린다)
+```
+
+자세한 실행(원본 자료 · 실시간 수집 · Airflow)은 아래 [실행](#실행)에 있습니다.
+
+## 지금 숫자
+
+<!-- stats:start -->
+| | |
+|---|---|
+| 기준 | 2026-12-04 15:15(마지막 적재) · `make readme-stats`가 창고와 코드에서 다시 세어 적은 칸 |
+| 적재 | 파일 497개 · 2,661,930줄. 다시 돌리면 모두 건너뜀 |
+| 담긴 것 | 평가 실행 361회 · 진단 실행 73회 · 차량별 대기시간 2,655,979건 · 학습 600라운드 · 실시간 신호 호출 1,914회(상태 관측 317,147건) |
+| 수집 | 강남 교차로 16곳, 하루 3번 × 15분 × 3초 간격. 기록 구간 6개(수집기 4 · 그 전 녹화 2), 2026-11-26 ~ 2026-12-04 |
+| 변환 | dbt 모델 51개(뷰 17 · 표 33 · 증분 1) · 스냅숏 1 · 참조 표 6 · 대시보드 노출(exposure) 1 |
+| 예측 | 시간대 계획표가 예측한 녹색 시작 608번(기록 구간 1개 · 1일): 오차 중앙값 1.14초 · 2초 안 73% (같은 녹색에서 직전 계획 그대로는 32.96초). 단 채점마다 교차로 16곳 중 최대 4곳이 5초 넘게 빗나갔고(계획이 바뀐 곳), 신뢰구간은 예측한 날이 5일 쌓이면 낸다 |
+| 검사 | dbt 데이터 검사 312개 · dbt 단위 검사 3개 · 파이썬 검사 124개(적재 · 수집 · 예측 · 운영 110, 대시보드 14) |
+<!-- stats:end -->
+
+- **재현.** 원본 폴더와 API 키 없이도 돈다: 지어낸 예시 자료로 `make demo` 한 번(40초쯤). GitHub Actions가 밀어 올릴 때마다
+  lint · DAG 불러오기 검사 · 예시 자료로 처음부터 끝까지를 돌린다.
+- **도구.** PostgreSQL 17 · Python 3.12(psycopg 3) · dbt Core 1.12 · Airflow 3.4 · Streamlit 1.68 + Altair 6 · Docker Compose · ruff · sqlfluff.
+- **자료 출처.** 실측 신호: 서울특별시 교통빅데이터 플랫폼(T-Data, t-data.seoul.go.kr)의 실시간 신호 API(2026년 수집).
+  실험 결과: 대학 캡스톤 팀의 시뮬레이션 — 이 저장소에는 집계 수치만 있고, 팀의 코드 · 가중치 · 원본 파일은 없다.
+
+## 구조
 
 ```mermaid
 flowchart LR
@@ -16,11 +57,11 @@ flowchart LR
     LAKE[("lake<br/>날짜별 압축 파일")]
     LOAD["적재 · Python<br/>파일 해시로 건너뛰기<br/>파일별 트랜잭션<br/>경로 · 계정 이름 지우기"]
     RAW[("raw<br/>받은 그대로 · JSONB")]
-    OPS[("ops<br/>적재 이력")]
-    STG["staging<br/>타입 · 이름 · 단위 정리<br/>뷰 14개"]
-    REF[("reference<br/>참조 표 5개")]
-    MART[("marts<br/>차원 7 · 사실 14 · 분석 9")]
-    PRED["신호 예측 · Python<br/>시간대 계획표<br/>앞선 자료로만 채점"]
+    OPS[("ops<br/>적재 이력 · 알림 · 백업")]
+    STG["staging<br/>타입 · 이름 · 단위 정리<br/>뷰"]
+    REF[("reference<br/>참조 표<br/>공휴일 · 확인한 문제")]
+    MART[("marts<br/>차원 · 사실 · 분석 표")]
+    PRED["신호 예측 · Python<br/>시간대 계획표 + 비교 모델 둘<br/>앞선 자료로만 채점"]
     ML[("ml<br/>채점 기록 · 계획표")]
     DASH["대시보드 · Streamlit<br/>읽기 전용 계정"]
     AF{{"Airflow<br/>하루 3번<br/>08시 + 도는 2번"}}
@@ -38,18 +79,6 @@ flowchart LR
     AF -.-> STG
     AF -.-> PRED
 ```
-
-| | |
-|---|---|
-| 적재 | 파일 495개 · 2,661,330줄(2026-12-04 08:15 기준, 수집이 하루 3개씩 더함). 다시 돌리면 모두 건너뜀 |
-| 담긴 것 | 평가 실행 361회 · 진단 실행 73회 · 차량별 대기시간 2,655,979건 · 학습 600라운드 · 실시간 신호 호출 1,314회(상태 관측 218,357건) |
-| 수집 | 강남 교차로 16곳의 실시간 신호, 하루 3번 × 15분 × 3초 간격(하루 900회, API 한도 1,000회). 08시는 매일, 나머지 두 번은 12일 주기로 24시간을 돈다 |
-| 변환 | dbt 모델 45개(뷰 15 · 표 29 · 증분 1) · 참조 표 5개. 전체 빌드(검사 포함) 15초 안팎(2026-12-04 기준. 신호 관측이 쌓이면 조금씩 는다), 수집 뒤의 증분 실행 5초 안팎 |
-| 예측 | 교차로 · 방향 · 동작 × 평일/주말 × 시마다 신호 계획(주기 · 녹색 시간 · 녹색이 켜지는 때)을 되짚은 시간대 계획표. 첫 채점에서 녹색 시작 오차 중앙값 1.14초(직전 계획을 그대로 쓰면 32.96초) |
-| 검사 | dbt 데이터 검사 274개 · dbt 단위 검사 2개 · 파이썬 검사 104개(적재 · 수집 · 예시 자료 · 공개 전 점검 · 신호 예측 90, 대시보드 14) |
-| 재현 | 원본 폴더와 API 키 없이도 돈다: 지어낸 예시 자료로 `make demo` 한 번(40초쯤). GitHub Actions가 밀어 올릴 때마다 같은 것을 돌린다 |
-| 도구 | PostgreSQL 17 · Python 3.12(psycopg 3) · dbt Core 1.12 · Airflow 3.4 · Streamlit 1.68 + Altair 6 · Docker Compose |
-| 자료 출처 | 실측 신호: 서울특별시 교통빅데이터 플랫폼(T-Data, t-data.seoul.go.kr)의 실시간 신호 API(2026년 수집). 실험 결과: 대학 캡스톤 팀의 시뮬레이션 — 이 저장소에는 집계 수치만 있고, 팀의 코드 · 가중치 · 원본 파일은 없다 |
 
 부품이 어디서 돌고 자료가 어떤 층을 지나는지는 [`docs/architecture.md`](docs/architecture.md)에 한 장으로 정리했습니다.
 
@@ -72,6 +101,11 @@ flowchart LR
 | 마트만 읽는 대시보드: 읽기 전용 계정, 계산은 창고에서, 그림 코드와 화면의 분리 | [`dashboard/`](dashboard) · [`docs/dashboard.md`](docs/dashboard.md) |
 | 원본 없이 다시 돌릴 수 있게 하기: 구조가 같은 예시 자료, 그것으로 도는 CI | [`sample/`](sample) · [`.github/workflows/ci.yml`](.github/workflows/ci.yml) · [`docs/sample-data.md`](docs/sample-data.md) |
 | 공개해도 되는 것만 나가게 하기: 올라갈 파일의 자동 점검 | [`tools/publish_check.py`](tools/publish_check.py) · [`docs/publish-checklist.md`](docs/publish-checklist.md) |
+| 운영: 실패를 알림 표에 남겨 화면 맨 위에 띄우기, 장애를 사람 탓 없이 기록하기, 확인한 문제는 검사에서 빼기, 백업 | [`ingest/alerts.py`](ingest/alerts.py) · [`docs/incidents.md`](docs/incidents.md) · [`acknowledged_issues.csv`](dbt/seeds/acknowledged_issues.csv) · [`tools/backup.py`](tools/backup.py) |
+| 바뀌는 기준표의 이력(SCD2 스냅숏)과 바뀐 칸 찾기, 그 계산의 단위 검사 | [`snap_signal_plan.yml`](dbt/snapshots/snap_signal_plan.yml) · [`mart_signal_plan_changes.sql`](dbt/models/marts/forecast/mart_signal_plan_changes.sql) |
+| 모델 평가: 칸별 성적, 날을 단위로 다시 뽑은 신뢰구간, 같은 녹색끼리의 짝 비교, 비교 모델 둘 | [`mart_forecast_uncertainty.sql`](dbt/models/marts/forecast/mart_forecast_uncertainty.sql) · [`mart_forecast_cell.sql`](dbt/models/marts/forecast/mart_forecast_cell.sql) · [`predict/model.py`](predict/model.py) |
+| 성능의 근거: 색인마다 실제 실행 계획, 표가 커지면 먼저 손볼 곳, 파티션 계획 | [`docs/performance.md`](docs/performance.md) |
+| 코드 품질: lint(ruff · sqlfluff, 판 고정), 커밋 전 검사, DAG 불러오기 검사, CI 세 작업 | [`pyproject.toml`](pyproject.toml) · [`.sqlfluff`](.sqlfluff) · [`.pre-commit-config.yaml`](.pre-commit-config.yaml) · [`airflow/check_dag.py`](airflow/check_dag.py) |
 | 도구를 고른 이유와 쓰지 않은 이유 | [`docs/decisions.md`](docs/decisions.md) |
 
 ## 실행
@@ -88,7 +122,7 @@ uv venv --python 3.12 && uv pip install -r requirements.txt
 make init-env  # .env의 비어 있는 비밀 값을 만들어 채운다
 make up        # PostgreSQL 띄우기 (127.0.0.1:55432)
 
-make demo      # 예시 자료 만들기 → 새 DB → 적재 → dbt build(모델 45개 · 검사 276개) → 신호 예측 채점 → 읽기 전용 계정
+make demo      # 예시 자료 만들기 → 새 DB → 적재 → dbt build(검사 포함) → 신호 예측 채점 → 읽기 전용 계정
 
 make dashboard-env && make demo-dashboard   # 대시보드 (127.0.0.1:58502)
 ```
@@ -375,6 +409,8 @@ CoLight와 MaxPressure의 1,000초대 값은 제어 방식이 아니라 유턴 �
 - [`docs/data-model.md`](docs/data-model.md) — 표마다 한 줄이 무엇인지, 표 사이 관계
 - [`docs/decisions.md`](docs/decisions.md) — 도구와 구조를 고른 이유, 언제 다시 생각해야 하는지
 - [`docs/runbook.md`](docs/runbook.md) — 수집 파이프라인을 켜고 살피고 손보는 법
+- [`docs/incidents.md`](docs/incidents.md) — 운영하며 생긴 장애: 무엇이 · 왜 · 어떻게 알았고 · 무엇을 바꿨나(사람 탓 없이)
+- [`docs/performance.md`](docs/performance.md) — 색인마다의 실행 계획, 표가 커질 때 손볼 곳, 파티션 계획
 - [`docs/dashboard.md`](docs/dashboard.md) — 대시보드의 화면, 코드의 나눔, 그림의 규칙
 - [`docs/sample-data.md`](docs/sample-data.md) — 예시 자료: 무엇을 만드는지, 원본과 무엇이 같고 다른지
 - [`docs/publish-checklist.md`](docs/publish-checklist.md) — 공개하기 전에 볼 것(자동 점검과 사람이 판단할 것)
@@ -384,17 +420,33 @@ CoLight와 MaxPressure의 1,000초대 값은 제어 방식이 아니라 유턴 �
 
 - 학습 시드가 모델당 1~2개라 학습을 다시 했을 때의 변동을 말할 수 없습니다.
 - 실제 신호의 정기 수집은 2026-12-04 08:00에 처음 돌았습니다. 그전의 기록은 11/26의 두 구간(3분 · 30분)과 시험 수집 한 번(2분)뿐입니다.
-- 신호 예측은 같은 시간대를 전에 받은 적이 있어야 하고, 그 시간대를 가장 최근에 본 하루의 계획만 씁니다.
-  계획이 바뀐 날은 다음에 그 시간대를 받을 때까지 빗나갑니다. 12/4 오후 기준으로 채점된 구간은 하나(13시)입니다.
+- 신호 예측은 같은 시간대를 전에 받은 적이 있어야 하고, 시간대 계획표는 그 시간대를 가장 최근에 본 하루의 계획만 씁니다.
+  계획이 바뀐 날은 다음에 그 시간대를 받을 때까지 빗나갑니다. 12/5 기준으로 시간대 계획표가 예측한 구간은 하나(12/4 13시)라
+  신뢰구간이 없습니다(예측한 날이 5일 쌓이면 냅니다).
 - 서버 한 대에서 돕니다. 서버가 꺼져 있던 시각의 신호는 남지 않습니다.
 - 강남 맵의 교통량 세트는 1개라 그 맵에서는 신뢰 구간을 내지 않습니다.
 - 차량별 자료는 대기시간뿐입니다(경로 · 출발 시각은 없음).
 
 ## 다음 할 일
 
-- **계획표 다듬기(판 v2).** 같은 시간대를 여러 날 받은 뒤에는 "가장 최근 하루" 대신 며칠의 중앙값이나 요일별 칸을 같은 채점 틀에서 견줍니다.
+- **계획표 다듬기(판 v2).** 여러 날을 모은 비교 모델(`pooled_plan`)을 같은 채점 틀에 넣었습니다. 날이 하나뿐인 칸에서는 시간대 계획표와 같아서,
+  평일 08시 칸이 이틀 쌓이는 12/8부터 차이가 납니다. 그 결과로 판 v2(가장 최근 하루 · 여러 날 · 요일별 칸)를 정합니다.
   주기가 매번 달라지는 교차로도 다룹니다 — 강남창업센터는 12/4 15시에 녹색이 켜지는 간격이 155~168초로 매번 달라(감응 신호일 수 있음)
-  고정 주기 하나로는 맞히기 어렵습니다. 간격의 흩어짐을 칸마다 남기고, 흩어짐이 큰 칸은 따로 셉니다.
-- **실패를 알림으로.** 지금은 수집이나 검사가 실패해도 Airflow 화면과 최신성 확인을 봐야 압니다. 실패한 실행과, 예측이 갑자기 빗나간 교차로(계획 변경)를 메시지로 받게 합니다.
+  고정 주기 하나로는 맞히기 어렵습니다. 하루 안의 흩어짐은 이제 `mart_signal_regularity`가 칸마다 남깁니다.
+- **알림을 메신저로.** 실패한 작업 · 건너뛴 수집 · dbt 경고는 알림 표(`ops.alert`)에 남고 대시보드 맨 위에 뜹니다.
+  Slack · Discord로 받는 것은 주소(`ALERT_WEBHOOK_URL`)만 넣으면 켜지게 만들어 두었고, 어느 메신저로 받을지만 남았습니다.
+- **멈춤을 직접 재기.** 지금은 주기가 400초를 넘어야 제어기 메시지의 멈춤이 드러납니다. 교차로별로 제어기 시각이 60초 넘게 그대로인 구간을
+  모델로 만들어 바로 잡습니다([장애 1](docs/incidents.md)의 남은 일).
 - **구간 · 주기 표의 증분.** 관측 표만 증분이고 그 뒤의 표는 매번 전체를 다시 만듭니다. 몇 달 치가 쌓이면 기록 구간 단위로 바꿉니다.
 - **마트를 열 지향 창고로.** 관측이 수억 줄이 되면 마트 층만 옮깁니다. 바꿀 곳은 방언이 다른 몇 군데입니다([`docs/decisions.md`](docs/decisions.md) 1절).
+
+## 이 저장소의 기록
+
+이 컴퓨터에서 만들고 운영하다가 2026-12-04에 한 번에 올렸습니다. 그래서 커밋 기록이 짧습니다.
+무엇을 왜 그렇게 했는지는 [`docs/decisions.md`](docs/decisions.md)의 절마다, 운영하며 바꾼 것은 [`docs/incidents.md`](docs/incidents.md)에 있습니다.
+
+## 라이선스
+
+코드는 [MIT](LICENSE)입니다. MIT는 코드에만 적용되고, 문서 · 그림에 실린 수치는 아래 출처를 따릅니다.
+실측 신호에서 나온 수치 · 그림의 출처는 서울특별시 교통빅데이터 플랫폼(T-Data)이고 그 이용 조건을 따릅니다.
+실험 결과의 수치는 캡스톤 팀 시뮬레이션의 집계이며, 팀의 코드 · 가중치 · 원본 파일은 이 저장소에 없습니다.

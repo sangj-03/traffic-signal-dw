@@ -1,0 +1,41 @@
+# 커밋 전에 도는 검사(pre-commit). 한 번만 켜 두면 된다:
+#   uvx pre-commit install          # 켜기
+#   uvx pre-commit run --all-files  # 지금 모든 파일에 돌려 보기
+# 판은 Makefile의 RUFF_VERSION · SQLFLUFF_VERSION, CI의 lint 작업과 같게 둔다.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-yaml
+        args: [--allow-multiple-documents]
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+      - id: check-merge-conflict
+      - id: detect-private-key
+      - id: check-added-large-files
+        args: [--maxkb=1024]          # 공개 전 점검과 같은 1 MB 기준
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format
+
+  - repo: https://github.com/sqlfluff/sqlfluff
+    rev: 4.6.0
+    hooks:
+      - id: sqlfluff-lint
+        files: ^dbt/.*\.sql$
+        exclude: ^dbt/tests/generic/
+
+  # 올라갈 파일에 비밀 값 · 계정 이름이 든 경로 · 팀 자산이 섞이지 않았는지(docs/publish-checklist.md)
+  - repo: local
+    hooks:
+      - id: publish-check
+        name: 공개 전 점검(make publish-check)
+        entry: .venv/bin/python -m tools.publish_check
+        language: system
+        pass_filenames: false
+        always_run: true

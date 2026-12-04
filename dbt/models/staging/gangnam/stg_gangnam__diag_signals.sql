@@ -15,8 +15,8 @@ lights as (
 
     select
         source.run_tag,
-        light.ordinality::integer   as signal_no,
-        light.value #>> '{}'        as tl_id,
+        light.ordinality::integer as signal_no,
+        light.value #>> '{}' as tl_id,
         source.payload
     from source
     cross join lateral jsonb_array_elements(source.payload -> 'lights') with ordinality as light (value, ordinality)
@@ -24,11 +24,11 @@ lights as (
 )
 
 select
-    {{ surrogate_key(["'gangnam_diag'", 'run_tag']) }}              as eval_run_id,
+    {{ surrogate_key(["'gangnam_diag'", 'run_tag']) }} as eval_run_id,
     run_tag,
     signal_no,
     tl_id,
-    payload -> 'phase_names' ->> (signal_no - 1)                     as phase_names,
-    (payload -> 'longest_hold_s' ->> (signal_no - 1))::numeric       as longest_hold_s,
-    payload -> 'phase_share' -> (signal_no - 1)                      as phase_share
+    payload -> 'phase_names' ->> (signal_no - 1) as phase_names,
+    (payload -> 'longest_hold_s' ->> (signal_no - 1))::numeric as longest_hold_s,
+    payload -> 'phase_share' -> (signal_no - 1) as phase_share
 from lights

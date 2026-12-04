@@ -35,10 +35,10 @@ runs as (
     select
         eval_run_id,
         tl_id,
-        run_no::integer         as run_no,
+        run_no::integer as run_no,
         phase_no,
-        min(decided_at_s)       as start_s,
-        max(decided_at_s) + 5   as end_s,
+        min(decided_at_s) as start_s,
+        max(decided_at_s) + 5 as end_s,
         (count(*) * 5)::integer as hold_s
     from numbered
     group by eval_run_id, tl_id, run_no, phase_no

@@ -13,7 +13,10 @@ with distinct_controllers as (
 
 maps as (
 
-    select map_key, map_label from {{ ref('map_catalog') }}
+    select
+        map_key,
+        map_label
+    from {{ ref('map_catalog') }}
 
 )
 
@@ -26,8 +29,8 @@ select
         when 'max_pressure' then 'MaxPressure'
         when 'colight' then 'CoLight'
         when 'twohop_colight' then '2-hop CoLight'
-    end                                                     as family_label,
-    controllers.family in ('colight', 'twohop_colight')     as is_learned,
+    end as family_label,
+    controllers.family in ('colight', 'twohop_colight') as is_learned,
     controllers.trained_on_map,
     controllers.decision_interval_s,
     case
@@ -36,6 +39,6 @@ select
         when controllers.family = 'max_pressure' then 'MaxPressure ' || controllers.decision_interval_s || '초'
         when controllers.family = 'colight' then 'CoLight (' || maps.map_label || ' 학습)'
         when controllers.family = 'twohop_colight' then '2-hop CoLight (' || maps.map_label || ' 학습)'
-    end                                                     as controller_label
+    end as controller_label
 from distinct_controllers as controllers
-left join maps on maps.map_key = controllers.trained_on_map
+left join maps on controllers.trained_on_map = maps.map_key

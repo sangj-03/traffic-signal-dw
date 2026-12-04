@@ -10,6 +10,7 @@ select
     plan_source_date,
     session_date
 from {{ ref('fct_forecast_green') }}
-where train_until >= session_start_at
-   or plan_source_date > session_date
-   or (n_train_sessions = 0 and is_predicted)
+where
+    train_until >= session_start_at
+    or plan_source_date > session_date
+    or (n_train_sessions = 0 and is_predicted)

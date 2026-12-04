@@ -1,4 +1,5 @@
 """학습 곡선: 라운드별 검증 대기시간과 고른 라운드."""
+
 from __future__ import annotations
 
 import streamlit as st

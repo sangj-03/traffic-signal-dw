@@ -1,4 +1,7 @@
-# 예시 자료(지어낸 값)로 전 과정을 돌려 본다: 적재 → dbt build(모델 + 검사) → 파이썬 검사 → 대시보드 검사.
+# 세 작업이 함께 돈다.
+#   lint  코드 검사: 파이썬(ruff) · dbt SQL(sqlfluff). make lint와 같다.
+#   dag   Airflow DAG를 운영과 같은 이미지에서 읽어 보고 모양 확인(DB · 네트워크 없이). make dag-check와 같다.
+#   demo  예시 자료(지어낸 값)로 전 과정: 적재 → dbt build(모델 + 검사) → 파이썬 검사 → 대시보드 검사.
 # 원본 실험 폴더와 API 키가 없어도 돈다. 저장소의 비밀 값은 쓰지 않는다.
 name: ci
 
@@ -16,6 +19,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lint:
+    name: 코드 검사(ruff · sqlfluff)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: 파이썬 · dbt SQL 검사(make lint)
+        run: make lint
+
+  dag:
+    name: Airflow DAG 불러오기
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      # 작업 일곱 개와 순서, finish의 규칙(none_failed — docs/incidents.md 장애 2), 실패 콜백, 수집 시각표를 확인한다
+      - name: 운영과 같은 Airflow 이미지에서 DAG 읽기(make dag-check)
+        run: make dag-check
+
   demo:
     name: 예시 자료로 전 과정
     runs-on: ubuntu-latest

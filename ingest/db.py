@@ -1,4 +1,5 @@
 """DB 연결."""
+
 from __future__ import annotations
 
 import psycopg

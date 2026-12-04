@@ -1,4 +1,5 @@
 """제어 방식 비교: 같은 맵 · 같은 교통량에서 방식만 바꾼 평균 대기시간."""
+
 from __future__ import annotations
 
 import streamlit as st
@@ -58,10 +59,7 @@ ui.figure(
     f"그림 1. {scope.map_label}에서 제어 방식별 평균 대기시간. {interval_note}",
     key=f"compare_means_{scope.key}",
 )
-st.caption(
-    "평균 대기시간은 맵에 들어온 차량만 셉니다. 도착 비율이 낮거나 못 들어온 차량이 많은 방식은 "
-    "표의 그 열과 함께 보아야 합니다."
-)
+st.caption("평균 대기시간은 맵에 들어온 차량만 셉니다. 도착 비율이 낮거나 못 들어온 차량이 많은 방식은 표의 그 열과 함께 보아야 합니다.")
 
 # ───────── 그림 2: 교통량 세트별 값 ─────────
 if n_sets >= 3:

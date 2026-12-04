@@ -1,4 +1,5 @@
 """명령줄: python -m predict {score,status}"""
+
 from __future__ import annotations
 
 import argparse
@@ -19,8 +20,10 @@ def cmd_score(args: argparse.Namespace) -> int:
         print(f"새로 채점할 기록 구간 없음(판 {MODEL_VERSION})")
     for item in results:
         error = "예측 없음" if item.median_abs_error_s is None else f"녹색 시작 오차 중앙값 {item.median_abs_error_s:.1f}초"
-        print(f"{item.model_name:9s} 구간 {item.session.session_no:3d} ({item.session.start:%m-%d %H:%M}): "
-              f"녹색 {item.n_greens}번 중 {item.n_scored}번 예측 · {error}")
+        print(
+            f"{item.model_name:9s} 구간 {item.session.session_no:3d} ({item.session.start:%m-%d %H:%M}): "
+            f"녹색 {item.n_greens}번 중 {item.n_scored}번 예측 · {error}"
+        )
     print(f"계획표: 시간대 계획 {n_plans}개(판 {MODEL_VERSION})")
     return 0
 

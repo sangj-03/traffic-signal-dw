@@ -19,8 +19,9 @@ with runs as (
         runs.controller_id
     from {{ ref('fct_eval_run') }} as runs
     inner join {{ ref('dim_demand_set') }} as demand_sets using (demand_set_id)
-    where runs.run_purpose in ('evaluation', 'diagnostic')
-      and runs.is_unmodified
+    where
+        runs.run_purpose in ('evaluation', 'diagnostic')
+        and runs.is_unmodified
 
 ),
 
@@ -32,8 +33,8 @@ bucketed as (
         runs.uturn_rule,
         runs.controller_id,
         least(floor(waits.waiting_s / {{ bucket_s }})::integer * {{ bucket_s }}, {{ last_bucket_s }}) as bucket_start_s,
-        count(*)                            as n_vehicles,
-        count(distinct runs.eval_run_id)    as n_runs_in_bucket
+        count(*) as n_vehicles,
+        count(distinct runs.eval_run_id) as n_runs_in_bucket
     from {{ ref('fct_vehicle_wait') }} as waits
     inner join runs using (eval_run_id)
     group by 1, 2, 3, 4, 5
@@ -42,16 +43,26 @@ bucketed as (
 
 run_counts as (
 
-    select map_key, demand_kind, uturn_rule, controller_id, count(*)::integer as n_runs
+    select
+        map_key,
+        demand_kind,
+        uturn_rule,
+        controller_id,
+        count(*)::integer as n_runs
     from runs
-    where eval_run_id in (select eval_run_id from {{ ref('fct_eval_run_wait_dist') }})
+    where eval_run_id in (select wait_dist.eval_run_id from {{ ref('fct_eval_run_wait_dist') }} as wait_dist)
     group by 1, 2, 3, 4
 
 ),
 
 groups as (
 
-    select map_key, demand_kind, uturn_rule, controller_id, sum(n_vehicles) as n_vehicles_total
+    select
+        map_key,
+        demand_kind,
+        uturn_rule,
+        controller_id,
+        sum(n_vehicles) as n_vehicles_total
     from bucketed
     group by 1, 2, 3, 4
 
@@ -87,12 +98,12 @@ select
     run_counts.n_runs,
     filled.bucket_start_s,
     case when filled.bucket_start_s < {{ last_bucket_s }} then filled.bucket_start_s + {{ bucket_s }} end as bucket_end_s,
-    filled.n_vehicles::integer                                                  as n_vehicles,
-    round(filled.n_vehicles / filled.n_vehicles_total, 6)                       as vehicle_share,
+    filled.n_vehicles::integer as n_vehicles,
+    round(filled.n_vehicles / filled.n_vehicles_total, 6) as vehicle_share,
     -- 이 구간의 끝보다 오래 기다린 차량의 비율(오른쪽 꼬리)
     round(1 - sum(filled.n_vehicles) over (
         partition by filled.map_key, filled.demand_kind, filled.uturn_rule, filled.controller_id
         order by filled.bucket_start_s
-    ) / filled.n_vehicles_total, 6)                                             as share_waiting_longer
+    ) / filled.n_vehicles_total, 6) as share_waiting_longer
 from filled
 inner join run_counts using (map_key, demand_kind, uturn_rule, controller_id)

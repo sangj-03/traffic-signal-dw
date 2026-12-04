@@ -3,8 +3,8 @@
 
 select distinct
     runs.checkpoint_path,
-    controllers.decision_interval_s     as interval_in_dimension,
-    train_runs.decision_interval_s      as interval_in_training
+    controllers.decision_interval_s as interval_in_dimension,
+    train_runs.decision_interval_s as interval_in_training
 from {{ ref('fct_eval_run') }} as runs
 inner join {{ ref('dim_controller') }} as controllers using (controller_id)
 inner join {{ ref('dim_train_run') }} as train_runs

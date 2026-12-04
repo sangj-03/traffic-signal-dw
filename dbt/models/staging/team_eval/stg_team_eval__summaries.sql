@@ -13,12 +13,12 @@ with source as (
 
 select
     source.eval_set_key,
-    methods.key                                             as method_key,
-    methods.value ->> 'name'                                as summary_label,
-    (methods.value ->> 'episodes')::integer                 as n_runs,
-    (methods.value ->> 'demands')::integer                  as n_demands,
-    (methods.value ->> 'train_seeds')::integer              as n_train_seeds,
-    (methods.value ->> 'avg_waiting_time_s')::numeric       as avg_waiting_time_s,
-    (methods.value ->> 'avg_travel_speed_kmh')::numeric     as avg_travel_speed_kmh
+    methods.key as method_key,
+    methods.value ->> 'name' as summary_label,
+    (methods.value ->> 'episodes')::integer as n_runs,
+    (methods.value ->> 'demands')::integer as n_demands,
+    (methods.value ->> 'train_seeds')::integer as n_train_seeds,
+    (methods.value ->> 'avg_waiting_time_s')::numeric as avg_waiting_time_s,
+    (methods.value ->> 'avg_travel_speed_kmh')::numeric as avg_travel_speed_kmh
 from source
 cross join lateral jsonb_each(source.payload -> 'summary') as methods (key, value)

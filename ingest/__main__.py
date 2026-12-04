@@ -1,4 +1,5 @@
-"""명령줄: python -m ingest {init-env,create-db,drop-demo-db,migrate,roles,load,status,collect}"""
+"""명령줄: python -m ingest {init-env,create-db,drop-demo-db,migrate,roles,load,status,collect,alert,alert-dbt}"""
+
 from __future__ import annotations
 
 import argparse
@@ -64,7 +65,10 @@ def cmd_load(args: argparse.Namespace) -> int:
     only = set(args.only) if args.only else None
     with connect(settings) as conn:
         result = run_load(conn, settings.roots, only)
-    print(f"적재 {result.batch_id}번: 파일 {result.seen}개 중 넣음 {result.loaded} · 건너뜀 {result.skipped} · 실패 {result.failed}, {result.rows:,}줄")
+    print(
+        f"적재 {result.batch_id}번: 파일 {result.seen}개 중 "
+        f"넣음 {result.loaded} · 건너뜀 {result.skipped} · 실패 {result.failed}, {result.rows:,}줄"
+    )
     for kind, entry in result.by_kind.items():
         print(f"  {kind:26s} 넣음 {entry['loaded']:4d}  건너뜀 {entry['skipped']:4d}  실패 {entry['failed']:3d}  {entry['rows']:>10,}줄")
     for error in result.errors:
@@ -117,8 +121,12 @@ def cmd_collect(args: argparse.Namespace) -> int:
     quota = DailyQuota(out_root / "_quota", max_calls=settings.max_calls_per_day)
     fetch = make_fetcher(read_key(settings.key_file))
     result = collect_window(
-        fetch=fetch, out_root=out_root, quota=quota,
-        duration_s=args.minutes * 60, interval_s=args.interval, max_calls=args.max_calls,
+        fetch=fetch,
+        out_root=out_root,
+        quota=quota,
+        duration_s=args.minutes * 60,
+        interval_s=args.interval,
+        max_calls=args.max_calls,
     )
     for recovered in result.recovered:
         print(f"앞선 수집이 남긴 파일을 마무리함: {recovered.relative_to(settings.lake_root)}")
@@ -133,6 +141,51 @@ def cmd_collect(args: argparse.Namespace) -> int:
     # 받기로 한 것의 80%를 못 채우면 실패로 알린다(받은 것은 남아 있다)
     planned = args.max_calls if args.max_calls is not None else int(args.minutes * 60 / args.interval)
     return 0 if result.saved >= 0.8 * planned else 1
+
+
+def cmd_alert(args: argparse.Namespace) -> int:
+    """알림 한 건을 남긴다. 알림을 남기다 실패해도 0으로 끝난다(부른 작업의 성패를 바꾸지 않는다)."""
+    from .alerts import Alert, record
+
+    try:
+        alert = Alert(
+            kind=args.kind,
+            severity=args.severity,
+            source=args.source,
+            message=args.message,
+            run_id=args.run_id or None,
+            fingerprint=args.fingerprint or None,
+        )
+        with connect(load_settings()) as conn:
+            alert_id = record(conn, alert)
+        print(f"알림 {alert_id}번: [{alert.severity}] {alert.source} — {alert.clean_message()}")
+    except Exception as error:  # noqa: BLE001
+        print(f"알림을 남기지 못함: {type(error).__name__}", file=sys.stderr)
+    return 0
+
+
+def cmd_alert_dbt(args: argparse.Namespace) -> int:
+    """dbt 결과 파일(run_results.json · sources.json)을 읽어 경고 · 실패를 알림으로 남긴다."""
+    from pathlib import Path
+
+    from .alerts import alerts_from_run_results, alerts_from_sources, load_json, record
+
+    try:
+        found = []
+        if args.results and (results := load_json(Path(args.results))) is not None:
+            found += alerts_from_run_results(results, args.source, args.run_id or None)
+        if args.sources and (sources := load_json(Path(args.sources))) is not None:
+            found += alerts_from_sources(sources, args.source, args.run_id or None)
+        if not found:
+            print("dbt 경고 · 실패 없음")
+            return 0
+        with connect(load_settings()) as conn:
+            for alert in found:
+                alert_id = record(conn, alert)
+                print(f"알림 {alert_id}번: [{alert.severity}] {alert.clean_message()}")
+    except Exception as error:  # noqa: BLE001
+        print(f"알림을 남기지 못함: {type(error).__name__}", file=sys.stderr)
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -154,6 +207,22 @@ def main(argv: list[str] | None = None) -> int:
     collect.add_argument("--interval", type=float, default=3, help="호출 간격(초)")
     collect.add_argument("--max-calls", type=int, default=None, help="이번 수집의 호출 수 상한(시험용)")
     collect.set_defaults(func=cmd_collect)
+    from .alerts import KINDS, SEVERITIES
+
+    alert = sub.add_parser("alert", help="운영 알림 한 건 남기기(ops.alert, 웹훅이 있으면 보냄)")
+    alert.add_argument("--kind", required=True, choices=KINDS)
+    alert.add_argument("--severity", required=True, choices=SEVERITIES)
+    alert.add_argument("--source", required=True, help="알림을 낸 곳(예: airflow:signal_pipeline.load)")
+    alert.add_argument("--message", required=True)
+    alert.add_argument("--run-id", default="", help="Airflow 실행 ID")
+    alert.add_argument("--fingerprint", default="", help="같은 까닭을 묶는 값(없으면 종류:낸 곳)")
+    alert.set_defaults(func=cmd_alert)
+    alert_dbt = sub.add_parser("alert-dbt", help="dbt 결과 파일의 경고 · 실패를 알림으로 남기기")
+    alert_dbt.add_argument("--results", help="run_results.json 경로")
+    alert_dbt.add_argument("--sources", help="sources.json 경로(dbt source freshness)")
+    alert_dbt.add_argument("--source", required=True, help="알림을 낸 곳")
+    alert_dbt.add_argument("--run-id", default="", help="Airflow 실행 ID")
+    alert_dbt.set_defaults(func=cmd_alert_dbt)
     args = parser.parse_args(argv)
     return args.func(args)
 

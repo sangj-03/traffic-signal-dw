@@ -1,4 +1,5 @@
 """예시 자료 만들기: python -m sample [--out sample/out] [--seed N]"""
+
 from __future__ import annotations
 
 import argparse
@@ -11,7 +12,7 @@ from .network import Network, build_grid
 from .signals import kst, sessions, write_crossroads, write_sessions, write_tl_links
 from .world import DEFAULT_SEED, PROJECT_ROOT, REAL_MAP, grid_sizes, real_map_signals
 
-MARKER = "SAMPLE_DATA.txt"      # 이 파일이 있는 폴더만 지우고 다시 만든다
+MARKER = "SAMPLE_DATA.txt"  # 이 파일이 있는 폴더만 지우고 다시 만든다
 SPACING_M = {"6x6": 300.0, "12x12": 300.0, "hz4x4": 600.0, "jinan3x4": 500.0, "ny16x3": 200.0, "ny28x7": 200.0, REAL_MAP: 450.0}
 
 
@@ -22,7 +23,12 @@ def write_networks(root: Path) -> Network:
     for map_key, (rows, cols) in grid_sizes().items():
         if map_key == REAL_MAP:
             network = build_grid(
-                rows, cols, spacing_m=SPACING_M[map_key], lanes=3, speed_we="16.67", title=map_key,
+                rows,
+                cols,
+                spacing_m=SPACING_M[map_key],
+                lanes=3,
+                speed_we="16.67",
+                title=map_key,
                 junction_id=lambda r, c: signals[(r, c)].tl_id,
                 left_allowed=lambda r, c, leg: signals[(r, c)].has_left(leg),
             )

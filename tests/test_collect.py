@@ -1,4 +1,5 @@
 """수집기 검사. 실제 API는 부르지 않는다(가짜 응답 · 가짜 시계)."""
+
 from __future__ import annotations
 
 import gzip
@@ -21,7 +22,7 @@ from ingest.collect import (
 )
 
 KEY = "s3cret/key+with=odd&chars"
-T0 = datetime(2026, 12, 4, 8, 0, 0, tzinfo=KST).timestamp()     # 한국 시간 12/4 08:00:00
+T0 = datetime(2026, 12, 4, 8, 0, 0, tzinfo=KST).timestamp()  # 한국 시간 12/4 08:00:00
 
 
 class FakeClock:
@@ -47,6 +48,7 @@ def read_lines(path: Path) -> list[dict]:
 def ok_fetch(rows=None, remaining=None):
     def fetch() -> FetchResult:
         return FetchResult(rows=rows if rows is not None else [{"itstId": "2212"}], n_received=294, remaining=remaining)
+
     return fetch
 
 
@@ -61,8 +63,10 @@ def quota_for(out_root: Path, clock: FakeClock, max_calls: int = 950) -> DailyQu
 
 # ───────── 키 가리기 ─────────
 
+
 def test_redact_removes_the_key_in_plain_and_url_forms():
     import urllib.parse
+
     text = f"GET https://x/api?apikey={urllib.parse.quote_plus(KEY)} failed; raw={KEY}; q={urllib.parse.quote(KEY, safe='')}"
     cleaned = redact(text, KEY)
     assert KEY not in cleaned
@@ -71,6 +75,7 @@ def test_redact_removes_the_key_in_plain_and_url_forms():
 
 
 # ───────── API 호출 ─────────
+
 
 class FakeResponse:
     def __init__(self, body: bytes, headers: dict | None = None) -> None:
@@ -101,6 +106,7 @@ def opener_returning(body, headers=None):
 def opener_raising(make_exc):
     def opener(request, timeout):
         raise make_exc(request.full_url)
+
     return opener
 
 
@@ -117,14 +123,14 @@ def test_fetch_keeps_only_map_intersections_and_drops_empty_fields():
     assert result.n_received == 3
     assert result.remaining == 941
     assert "sggCd=11230" in opener.seen["url"] and "numOfRows=1000" in opener.seen["url"]
-    assert opener.seen["agent"] == "signal-collector"            # 사람이나 프로젝트를 알 수 있는 값을 보내지 않는다
+    assert opener.seen["agent"] == "signal-collector"  # 사람이나 프로젝트를 알 수 있는 값을 보내지 않는다
 
 
 def test_fetch_can_keep_every_intersection():
     opener = opener_returning([{"itstId": "2212"}, {"itstId": "9999"}])
     result = make_fetcher(KEY, itst_ids=None, opener=opener)()
     assert [row["itstId"] for row in result.rows] == ["2212", "9999"]
-    assert result.remaining is None                              # 머리글이 없으면 모름
+    assert result.remaining is None  # 머리글이 없으면 모름
 
 
 def test_http_429_means_rate_limited():
@@ -133,15 +139,20 @@ def test_http_429_means_rate_limited():
         make_fetcher(KEY, opener=opener)()
 
 
-@pytest.mark.parametrize("make_exc", [
-    lambda url: urllib.error.HTTPError(url, 500, "Server Error", {}, None),
-    lambda url: urllib.error.URLError(f"cannot reach {url}"),
-    lambda url: TimeoutError(f"timed out: {url}"),
-])
+@pytest.mark.parametrize(
+    "make_exc",
+    [
+        lambda url: urllib.error.HTTPError(url, 500, "Server Error", {}, None),
+        lambda url: urllib.error.URLError(f"cannot reach {url}"),
+        lambda url: TimeoutError(f"timed out: {url}"),
+    ],
+)
 def test_errors_never_carry_the_key(make_exc):
     with pytest.raises(RuntimeError) as raised:
         make_fetcher(KEY, opener=opener_raising(make_exc))()
-    text = str(raised.value) + repr(raised.value.__cause__) + repr(raised.value.__context__ if not raised.value.__suppress_context__ else None)
+    text = (
+        str(raised.value) + repr(raised.value.__cause__) + repr(raised.value.__context__ if not raised.value.__suppress_context__ else None)
+    )
     assert KEY not in text and "apikey=s3cret" not in text
 
 
@@ -154,11 +165,12 @@ def test_unexpected_bodies_are_errors_without_the_key(body):
 
 # ───────── 하루 호출 수 ─────────
 
+
 def test_quota_counts_up_to_the_limit_and_survives_restart(out_root: Path):
     clock = FakeClock()
     quota = quota_for(out_root, clock, max_calls=3)
     assert [quota.try_reserve() for _ in range(4)] == [True, True, True, False]
-    assert quota_for(out_root, clock, max_calls=3).calls == 3          # 새로 떠도 이어진다
+    assert quota_for(out_root, clock, max_calls=3).calls == 3  # 새로 떠도 이어진다
     assert quota_for(out_root, clock, max_calls=3).try_reserve() is False
 
 
@@ -166,7 +178,7 @@ def test_quota_starts_over_on_the_next_korean_day(out_root: Path):
     clock = FakeClock(datetime(2026, 12, 4, 23, 59, 50, tzinfo=KST).timestamp())
     quota = quota_for(out_root, clock, max_calls=1)
     assert quota.try_reserve() is True and quota.try_reserve() is False
-    clock.sleep(20)                                                     # 자정을 넘김
+    clock.sleep(20)  # 자정을 넘김
     assert quota.try_reserve() is True
     assert sorted(p.name for p in (out_root / "_quota").glob("*.json")) == ["2026-12-04.json", "2026-12-05.json"]
 
@@ -185,13 +197,15 @@ def test_quota_cannot_be_set_above_the_api_limit(out_root: Path):
 
 # ───────── 수집 ─────────
 
+
 def test_window_calls_on_schedule_and_writes_one_gzip_file(out_root: Path):
     clock = FakeClock()
-    result = collect_window(fetch=ok_fetch(), out_root=out_root, quota=quota_for(out_root, clock),
-                            duration_s=15, interval_s=3, clock=clock, sleep=clock.sleep)
+    result = collect_window(
+        fetch=ok_fetch(), out_root=out_root, quota=quota_for(out_root, clock), duration_s=15, interval_s=3, clock=clock, sleep=clock.sleep
+    )
 
     assert (result.calls, result.saved, result.errors, result.stop_reason) == (5, 5, 0, "duration")
-    assert result.path == out_root / "dt=2026-12-04" / "rec_080000.jsonl.gz"       # 한국 시간으로 이름을 붙인다
+    assert result.path == out_root / "dt=2026-12-04" / "rec_080000.jsonl.gz"  # 한국 시간으로 이름을 붙인다
     lines = read_lines(result.path)
     assert [line["fetch_ms"] for line in lines] == [int((T0 + 3 * i) * 1000) for i in range(5)]
     assert lines[0]["rows"] == [{"itstId": "2212"}]
@@ -203,28 +217,43 @@ def test_slow_responses_do_not_cause_a_burst(out_root: Path):
     clock = FakeClock()
 
     def slow_fetch() -> FetchResult:
-        clock.now += 7                                                  # 응답이 간격(3초)보다 오래 걸림
+        clock.now += 7  # 응답이 간격(3초)보다 오래 걸림
         return FetchResult(rows=[], n_received=0, remaining=None)
 
-    result = collect_window(fetch=slow_fetch, out_root=out_root, quota=quota_for(out_root, clock),
-                            duration_s=21, interval_s=3, clock=clock, sleep=clock.sleep)
-    assert result.calls == 3                                            # 0초, 7초, 14초 — 밀린 만큼 몰아서 부르지 않는다
+    result = collect_window(
+        fetch=slow_fetch, out_root=out_root, quota=quota_for(out_root, clock), duration_s=21, interval_s=3, clock=clock, sleep=clock.sleep
+    )
+    assert result.calls == 3  # 0초, 7초, 14초 — 밀린 만큼 몰아서 부르지 않는다
     assert clock.slept == []
 
 
 def test_window_stops_at_the_daily_quota_and_the_next_window_calls_nothing(out_root: Path):
     clock = FakeClock()
-    first = collect_window(fetch=ok_fetch(), out_root=out_root, quota=quota_for(out_root, clock, max_calls=3),
-                           duration_s=60, interval_s=3, clock=clock, sleep=clock.sleep)
+    first = collect_window(
+        fetch=ok_fetch(),
+        out_root=out_root,
+        quota=quota_for(out_root, clock, max_calls=3),
+        duration_s=60,
+        interval_s=3,
+        clock=clock,
+        sleep=clock.sleep,
+    )
     assert (first.calls, first.saved, first.stop_reason) == (3, 3, "quota")
 
     clock.sleep(3600)
     calls = []
-    second = collect_window(fetch=lambda: calls.append(1), out_root=out_root, quota=quota_for(out_root, clock, max_calls=3),
-                            duration_s=60, interval_s=3, clock=clock, sleep=clock.sleep)
+    second = collect_window(
+        fetch=lambda: calls.append(1),
+        out_root=out_root,
+        quota=quota_for(out_root, clock, max_calls=3),
+        duration_s=60,
+        interval_s=3,
+        clock=clock,
+        sleep=clock.sleep,
+    )
     assert (second.calls, second.saved, second.stop_reason, second.path) == (0, 0, "quota", None)
     assert calls == []
-    assert not list(out_root.glob("dt=*/*.part"))                       # 빈 파일을 남기지 않는다
+    assert not list(out_root.glob("dt=*/*.part"))  # 빈 파일을 남기지 않는다
 
 
 def test_rate_limit_answer_stops_the_window_and_closes_the_day(out_root: Path):
@@ -238,8 +267,7 @@ def test_rate_limit_answer_stops_the_window_and_closes_the_day(out_root: Path):
         return answer
 
     quota = quota_for(out_root, clock)
-    result = collect_window(fetch=fetch, out_root=out_root, quota=quota,
-                            duration_s=60, interval_s=3, clock=clock, sleep=clock.sleep)
+    result = collect_window(fetch=fetch, out_root=out_root, quota=quota, duration_s=60, interval_s=3, clock=clock, sleep=clock.sleep)
     assert (result.calls, result.saved, result.stop_reason) == (2, 1, "rate_limited")
     assert len(read_lines(result.path)) == 1
     assert quota.try_reserve() is False
@@ -247,8 +275,15 @@ def test_rate_limit_answer_stops_the_window_and_closes_the_day(out_root: Path):
 
 def test_window_stops_when_the_api_reports_few_calls_left(out_root: Path):
     clock = FakeClock()
-    result = collect_window(fetch=ok_fetch(remaining=12), out_root=out_root, quota=quota_for(out_root, clock),
-                            duration_s=60, interval_s=3, clock=clock, sleep=clock.sleep)
+    result = collect_window(
+        fetch=ok_fetch(remaining=12),
+        out_root=out_root,
+        quota=quota_for(out_root, clock),
+        duration_s=60,
+        interval_s=3,
+        clock=clock,
+        sleep=clock.sleep,
+    )
     assert (result.calls, result.saved, result.stop_reason, result.last_remaining) == (1, 1, "quota", 12)
 
 
@@ -261,36 +296,55 @@ def test_scattered_errors_are_skipped_but_a_run_of_errors_stops(out_root: Path):
             return FetchResult([{"itstId": "2212"}], 1, None)
         raise RuntimeError("HTTP 502")
 
-    result = collect_window(fetch=flaky, out_root=out_root, quota=quota_for(out_root, clock), duration_s=600,
-                            interval_s=3, max_consecutive_errors=3, clock=clock, sleep=clock.sleep)
+    result = collect_window(
+        fetch=flaky,
+        out_root=out_root,
+        quota=quota_for(out_root, clock),
+        duration_s=600,
+        interval_s=3,
+        max_consecutive_errors=3,
+        clock=clock,
+        sleep=clock.sleep,
+    )
     assert (result.calls, result.saved, result.errors, result.stop_reason) == (6, 2, 4, "errors")
     assert len(result.messages) == 4 and all("HTTP 502" in message for message in result.messages)
-    assert len(read_lines(result.path)) == 2                            # 받은 것은 남는다
+    assert len(read_lines(result.path)) == 2  # 받은 것은 남는다
 
 
 def test_max_calls_limits_a_test_window(out_root: Path):
     clock = FakeClock()
-    result = collect_window(fetch=ok_fetch(), out_root=out_root, quota=quota_for(out_root, clock),
-                            duration_s=600, interval_s=3, max_calls=2, clock=clock, sleep=clock.sleep)
+    result = collect_window(
+        fetch=ok_fetch(),
+        out_root=out_root,
+        quota=quota_for(out_root, clock),
+        duration_s=600,
+        interval_s=3,
+        max_calls=2,
+        clock=clock,
+        sleep=clock.sleep,
+    )
     assert (result.calls, result.stop_reason) == (2, "max_calls")
 
 
 # ───────── 도중에 꺼졌을 때 ─────────
 
+
 def test_leftover_part_file_is_finished_by_the_next_window(out_root: Path):
     day = out_root / "dt=2026-12-03"
     day.mkdir(parents=True)
     (day / "rec_180000.jsonl.part").write_text(
-        '{"fetch_ms": 1, "rows": []}\n{"fetch_ms": 2, "rows": []}\n{"fetch_ms": 3, "ro', encoding="utf-8"   # 쓰다 꺼짐
+        '{"fetch_ms": 1, "rows": []}\n{"fetch_ms": 2, "rows": []}\n{"fetch_ms": 3, "ro',
+        encoding="utf-8",  # 쓰다 꺼짐
     )
     (day / "rec_130000.jsonl.part").write_text("", encoding="utf-8")
 
     clock = FakeClock()
-    result = collect_window(fetch=ok_fetch(), out_root=out_root, quota=quota_for(out_root, clock),
-                            duration_s=3, interval_s=3, clock=clock, sleep=clock.sleep)
+    result = collect_window(
+        fetch=ok_fetch(), out_root=out_root, quota=quota_for(out_root, clock), duration_s=3, interval_s=3, clock=clock, sleep=clock.sleep
+    )
 
     assert result.recovered == [day / "rec_180000.jsonl.gz"]
-    assert [line["fetch_ms"] for line in read_lines(day / "rec_180000.jsonl.gz")] == [1, 2]   # 잘린 줄만 버린다
+    assert [line["fetch_ms"] for line in read_lines(day / "rec_180000.jsonl.gz")] == [1, 2]  # 잘린 줄만 버린다
     assert not list(out_root.glob("dt=*/*.part"))
 
 
@@ -310,16 +364,31 @@ def test_only_one_window_runs_at_a_time(out_root: Path):
 
     def fetch_that_starts_another() -> FetchResult:
         with pytest.raises(RuntimeError, match="다른 수집"):
-            collect_window(fetch=ok_fetch(), out_root=out_root, quota=quota_for(out_root, clock),
-                           duration_s=3, interval_s=3, clock=clock, sleep=clock.sleep)
+            collect_window(
+                fetch=ok_fetch(),
+                out_root=out_root,
+                quota=quota_for(out_root, clock),
+                duration_s=3,
+                interval_s=3,
+                clock=clock,
+                sleep=clock.sleep,
+            )
         return FetchResult([], 0, None)
 
-    result = collect_window(fetch=fetch_that_starts_another, out_root=out_root, quota=quota_for(out_root, clock),
-                            duration_s=3, interval_s=3, clock=clock, sleep=clock.sleep)
+    result = collect_window(
+        fetch=fetch_that_starts_another,
+        out_root=out_root,
+        quota=quota_for(out_root, clock),
+        duration_s=3,
+        interval_s=3,
+        clock=clock,
+        sleep=clock.sleep,
+    )
     assert result.calls == 1
 
 
 # ───────── 수집한 파일이 적재되는가 ─────────
+
 
 @pytest.mark.db
 def test_collected_files_load_into_raw_like_the_old_recordings(conn, source_root: Path, tmp_path: Path):
@@ -329,15 +398,20 @@ def test_collected_files_load_into_raw_like_the_old_recordings(conn, source_root
     lake = tmp_path / "lake"
     clock = FakeClock()
     rows = [{"itstId": "2212", "ntStsgStatNm": "stop-And-Remain"}, {"itstId": "2214"}]
-    window = collect_window(fetch=ok_fetch(rows), out_root=lake / "tdata_signal", quota=quota_for(lake / "tdata_signal", clock),
-                            duration_s=9, interval_s=3, clock=clock, sleep=clock.sleep)
+    window = collect_window(
+        fetch=ok_fetch(rows),
+        out_root=lake / "tdata_signal",
+        quota=quota_for(lake / "tdata_signal", clock),
+        duration_s=9,
+        interval_s=3,
+        clock=clock,
+        sleep=clock.sleep,
+    )
     roots = {"source": source_root, "lake": lake}
 
     first = run_load(conn, roots, only={"tdata_signal_fetches"})
-    assert (first.loaded, first.failed) == (2, 0)                       # 옛 기록 1개 + 수집한 파일 1개
-    rel_path, n_rows = conn.execute(
-        "SELECT rel_path, n_rows FROM ops.load_file WHERE rel_path LIKE 'lake/%'"
-    ).fetchone()
+    assert (first.loaded, first.failed) == (2, 0)  # 옛 기록 1개 + 수집한 파일 1개
+    rel_path, n_rows = conn.execute("SELECT rel_path, n_rows FROM ops.load_file WHERE rel_path LIKE 'lake/%'").fetchone()
     assert rel_path == "lake/tdata_signal/dt=2026-12-04/rec_080000.jsonl.gz" and n_rows == 3
     fetch_ms, n_messages = conn.execute(
         """

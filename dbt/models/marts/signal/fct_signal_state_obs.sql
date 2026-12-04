@@ -31,10 +31,11 @@ with states as (
 
     select *
     from {{ ref('stg_tdata__signal_states') }}
-    where not is_repeat
-    {% if is_incremental() %}
-      and file_id in ({{ signal_files_to_process() }})
-    {% endif %}
+    where
+        not is_repeat
+        {% if is_incremental() %}
+            and file_id in ({{ signal_files_to_process() }})
+        {% endif %}
 
 ),
 
@@ -64,15 +65,17 @@ select
     remaining_s,
     is_remaining_unknown
 from first_seen
-where seen_no = 1
-{% if is_incremental() %}
-  -- 앞서 넣은 파일에서 이미 본 메시지는 넣지 않는다
-  and not exists (
-      select 1
-      from {{ this }} as earlier
-      where earlier.itst_id = first_seen.itst_id
-        and earlier.direction_code = first_seen.direction_code
-        and earlier.movement_code = first_seen.movement_code
-        and earlier.transmitted_at = first_seen.transmitted_at
-  )
-{% endif %}
+where
+    seen_no = 1
+    {% if is_incremental() %}
+        -- 앞서 넣은 파일에서 이미 본 메시지는 넣지 않는다
+        and not exists (
+            select 1
+            from {{ this }} as earlier
+            where
+                earlier.itst_id = first_seen.itst_id
+                and earlier.direction_code = first_seen.direction_code
+                and earlier.movement_code = first_seen.movement_code
+                and earlier.transmitted_at = first_seen.transmitted_at
+        )
+    {% endif %}

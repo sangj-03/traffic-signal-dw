@@ -1,4 +1,5 @@
 """적재 전에 값 다듬기: 절대 경로를 지우고, JSON에 못 넣는 수를 빈 값으로 바꾼다."""
+
 from __future__ import annotations
 
 from pathlib import Path

@@ -5,13 +5,14 @@
 "그때 예측했다면"의 결과와 같고, 나중 자료가 섞이지 않는다(ml.forecast_run의 CHECK가 한 번 더 막는다).
 기록 구간은 번호가 아니라 시작 시각으로 가린다. 번호는 전체 호출을 시간순으로 세어 붙이는 값이라 바뀔 수 있다.
 """
+
 from __future__ import annotations
 
 import hashlib
 import json
 import statistics
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import psycopg
@@ -24,6 +25,7 @@ from .model import (
     StateObservation,
     Yellow,
     fit_last_plans,
+    fit_pooled_plans,
     fit_tod_plans,
     last_lookup,
     score,
@@ -55,10 +57,9 @@ class RunResult:
 
 # ───────── 읽기 ─────────
 
+
 def load_sessions(conn: psycopg.Connection) -> list[Session]:
-    rows = conn.execute(
-        "SELECT session_no, started_at, ended_at, origin FROM marts.dim_signal_session ORDER BY started_at"
-    ).fetchall()
+    rows = conn.execute("SELECT session_no, started_at, ended_at, origin FROM marts.dim_signal_session ORDER BY started_at").fetchall()
     return [Session(int(no), start, end, origin) for no, start, end, origin in rows]
 
 
@@ -77,8 +78,15 @@ def load_greens(conn: psycopg.Connection) -> list[GreenStart]:
         """
     ).fetchall()
     return [
-        GreenStart(key=(int(itst), direction, movement), session_start=session_start, at=at, sod=sod, day=day,
-                   duration_s=duration, start_source=source)
+        GreenStart(
+            key=(int(itst), direction, movement),
+            session_start=session_start,
+            at=at,
+            sod=sod,
+            day=day,
+            duration_s=duration,
+            start_source=source,
+        )
         for session_start, itst, direction, movement, at, sod, day, duration, source in rows
     ]
 
@@ -114,8 +122,10 @@ def load_observations(conn: psycopg.Connection, session_no: int) -> list[StateOb
         """,
         (session_no,),
     ).fetchall()
-    return [StateObservation(key=(int(itst), direction, movement), sod=sod, day=day, state=state)
-            for itst, direction, movement, sod, day, state in rows]
+    return [
+        StateObservation(key=(int(itst), direction, movement), sod=sod, day=day, state=state)
+        for itst, direction, movement, sod, day, state in rows
+    ]
 
 
 def load_holidays(conn: psycopg.Connection) -> frozenset[date]:
@@ -127,16 +137,16 @@ def load_holidays(conn: psycopg.Connection) -> frozenset[date]:
 
 
 def scored_runs(conn: psycopg.Connection, version: str = MODEL_VERSION) -> set[tuple[str, datetime]]:
-    rows = conn.execute(
-        "SELECT model_name, test_session_start FROM ml.forecast_run WHERE model_version = %s", (version,)
-    ).fetchall()
+    rows = conn.execute("SELECT model_name, test_session_start FROM ml.forecast_run WHERE model_version = %s", (version,)).fetchall()
     return {(name, start) for name, start in rows}
 
 
 # ───────── 쓰기 ─────────
 
-def _save_run(conn: psycopg.Connection, model_name: str, test: Session, train: list[Session], n_plans: int,
-              green_scores, state_scores) -> int:
+
+def _save_run(
+    conn: psycopg.Connection, model_name: str, test: Session, train: list[Session], n_plans: int, green_scores, state_scores
+) -> int:
     train_until = max((s.end for s in train), default=None)
     with conn.transaction():
         conn.execute(
@@ -150,8 +160,18 @@ def _save_run(conn: psycopg.Connection, model_name: str, test: Session, train: l
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING run_id
             """,
-            (model_name, MODEL_VERSION, CODE_SHA, test.start, test.end, test.session_no, train_until, len(train),
-             n_plans, json.dumps(PARAMS)),
+            (
+                model_name,
+                MODEL_VERSION,
+                CODE_SHA,
+                test.start,
+                test.end,
+                test.session_no,
+                train_until,
+                len(train),
+                n_plans,
+                json.dumps(PARAMS),
+            ),
         ).fetchone()[0]
         with conn.cursor().copy(
             "COPY ml.forecast_green_error (run_id, itst_id, direction_code, movement_code, green_start_at, start_source,"
@@ -159,14 +179,21 @@ def _save_run(conn: psycopg.Connection, model_name: str, test: Session, train: l
         ) as copy:
             for item in green_scores:
                 green, plan = item.green, item.plan
-                copy.write_row((
-                    run_id, green.key[0], green.key[1], green.key[2], datetime.fromtimestamp(green.at, tz=timezone.utc),
-                    green.start_source, item.basis,
-                    None if plan is None else plan.cycle_s,
-                    None if plan is None else wrap_phase(plan.phase_s, plan.cycle_s, 3),
-                    None if plan is None else plan.source_day,
-                    None if item.error_s is None else round(item.error_s, 3),
-                ))
+                copy.write_row(
+                    (
+                        run_id,
+                        green.key[0],
+                        green.key[1],
+                        green.key[2],
+                        datetime.fromtimestamp(green.at, tz=UTC),
+                        green.start_source,
+                        item.basis,
+                        None if plan is None else plan.cycle_s,
+                        None if plan is None else wrap_phase(plan.phase_s, plan.cycle_s, 3),
+                        None if plan is None else plan.source_day,
+                        None if item.error_s is None else round(item.error_s, 3),
+                    )
+                )
         with conn.cursor().copy(
             "COPY ml.forecast_state_score (run_id, itst_id, direction_code, movement_code, basis, n_obs, n_correct) FROM STDIN"
         ) as copy:
@@ -186,17 +213,30 @@ def save_plan_table(conn: psycopg.Connection, plans, train_until: datetime | Non
             " cycle_s, phase_s, green_s, yellow_s, n_greens, spread, source_date, source_session_start) FROM STDIN"
         ) as copy:
             for (key, kind, hour), plan in sorted(plans.items()):
-                copy.write_row((
-                    MODEL_VERSION, train_until, kind, hour, key[0], key[1], key[2],
-                    plan.cycle_s, wrap_phase(plan.phase_s, plan.cycle_s, 3),
-                    None if plan.green_s is None else round(plan.green_s, 2),
-                    round(plan.yellow_s, 2), plan.n_greens, round(plan.spread, 5),
-                    plan.source_day, plan.source_session_start,
-                ))
+                copy.write_row(
+                    (
+                        MODEL_VERSION,
+                        train_until,
+                        kind,
+                        hour,
+                        key[0],
+                        key[1],
+                        key[2],
+                        plan.cycle_s,
+                        wrap_phase(plan.phase_s, plan.cycle_s, 3),
+                        None if plan.green_s is None else round(plan.green_s, 2),
+                        round(plan.yellow_s, 2),
+                        plan.n_greens,
+                        round(plan.spread, 5),
+                        plan.source_day,
+                        plan.source_session_start,
+                    )
+                )
     return len(plans)
 
 
 # ───────── 채점 ─────────
+
 
 def run_scoring(conn: psycopg.Connection, rescore: bool = False) -> tuple[list[RunResult], int]:
     """아직 채점하지 않은 기록 구간을 채점하고(rescore면 전부 다시), 계획표를 지금까지의 자료로 다시 만든다."""
@@ -221,18 +261,25 @@ def run_scoring(conn: psycopg.Connection, rescore: bool = False) -> tuple[list[R
             if name == "tod_plan":
                 plans = fit_tod_plans(train_greens, train_yellows, holidays)
                 lookup = tod_lookup(plans, holidays)
+            elif name == "pooled_plan":
+                plans = fit_pooled_plans(train_greens, train_yellows, holidays)
+                lookup = tod_lookup(plans, holidays)
             else:
                 plans = fit_last_plans(train_greens, train_yellows)
                 lookup = last_lookup(plans)
             green_scores, state_scores = score(lookup, test_greens, observations)
             _save_run(conn, name, test, train, len(plans), green_scores, state_scores)
             errors = [abs(item.error_s) for item in green_scores if item.error_s is not None]
-            results.append(RunResult(
-                model_name=name, session=test, n_greens=len(green_scores), n_scored=len(errors),
-                median_abs_error_s=statistics.median(errors) if errors else None,
-            ))
+            results.append(
+                RunResult(
+                    model_name=name,
+                    session=test,
+                    n_greens=len(green_scores),
+                    n_scored=len(errors),
+                    median_abs_error_s=statistics.median(errors) if errors else None,
+                )
+            )
 
     all_yellows = [y for _, y in yellows]
-    n_plans = save_plan_table(conn, fit_tod_plans(greens, all_yellows, holidays),
-                              max((s.end for s in sessions), default=None))
+    n_plans = save_plan_table(conn, fit_tod_plans(greens, all_yellows, holidays), max((s.end for s in sessions), default=None))
     return results, n_plans

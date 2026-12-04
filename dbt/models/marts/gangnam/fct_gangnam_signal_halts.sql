@@ -15,7 +15,10 @@ with halts as (
 
 runs as (
 
-    select eval_run_id, family from {{ ref('stg_gangnam__diag_runs') }}
+    select
+        eval_run_id,
+        family
+    from {{ ref('stg_gangnam__diag_runs') }}
 
 )
 
@@ -26,7 +29,7 @@ select
     case
         when runs.family = 'max_pressure' then 1
         else 6
-    end + (halts.snapshot_no - 1) * 60                    as sim_time_s,
+    end + (halts.snapshot_no - 1) * 60 as sim_time_s,
     halts.halted_vehicles
 from halts
 inner join runs using (eval_run_id)

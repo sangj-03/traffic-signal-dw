@@ -1,0 +1,27 @@
+# dbt SQL 검사(make lint · CI의 lint 작업 · pre-commit). dbt에 붙지 않고 Jinja만 풀어서 읽으므로 DB 없이 돈다.
+[sqlfluff]
+dialect = postgres
+templater = jinja
+max_line_length = 140
+large_file_skip_byte_limit = 40000
+# 이 프로젝트의 관례와 다른 규칙은 끈다:
+#   ST06 select 열 순서(뜻의 순서로 둔다) · ST07 using 대신 on(같은 이름 키는 using이 읽기 쉽다)
+#   RF04 예약어 같은 열 이름(hour 등, 대시보드가 이 이름을 읽는다) · AM04 select *의 열 수(dbt의 CTE 관례)
+exclude_rules = ST06, ST07, RF04, AM04
+# 별칭(as) 앞은 한 칸. 세로 맞춤은 긴 식 하나가 같은 select의 별칭을 모두 오른쪽 끝으로 미는 문제가 있어 쓰지 않는다.
+
+[sqlfluff:templater:jinja]
+apply_dbt_builtins = True
+load_macros_from_path = dbt/macros
+
+[sqlfluff:indentation]
+tab_space_size = 4
+
+[sqlfluff:rules:capitalisation.keywords]
+capitalisation_policy = lower
+[sqlfluff:rules:capitalisation.functions]
+extended_capitalisation_policy = lower
+[sqlfluff:rules:capitalisation.literals]
+capitalisation_policy = lower
+[sqlfluff:rules:capitalisation.types]
+extended_capitalisation_policy = lower

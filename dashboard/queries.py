@@ -5,6 +5,7 @@
 
 조회는 마트(marts)만 읽는다. 차량 한 대의 값이나 적재 이력의 파일 경로는 여기에 없다.
 """
+
 from __future__ import annotations
 
 DATASETS: dict[str, str] = {
@@ -30,14 +31,12 @@ DATASETS: dict[str, str] = {
         from marts.mart_load_inventory
         order by n_rows desc
     """,
-
     # ───────── 제어 방식(그림의 색 · 선 모양을 정하는 데 쓴다) ─────────
     "controllers": """
         select controller_id, controller_label, family, family_label, is_learned, trained_on_map, decision_interval_s
         from marts.dim_controller
         order by family, trained_on_map nulls first, decision_interval_s
     """,
-
     # ───────── 제어 방식 비교 ─────────
     "controller_summary": """
         with kinds as (
@@ -84,7 +83,6 @@ DATASETS: dict[str, str] = {
         inner join marts.dim_controller as a on a.controller_id = p.controller_a_id
         order by p.map_key, p.demand_kind, p.uturn_rule, p.controller_b_label, p.mean_diff_s
     """,
-
     # ───────── 대기시간 분포 ─────────
     "wait_histogram": """
         select
@@ -95,7 +93,6 @@ DATASETS: dict[str, str] = {
         inner join marts.dim_controller as c using (controller_id)
         order by h.map_key, h.demand_kind, h.uturn_rule, c.controller_label, h.bucket_start_s
     """,
-
     # ───────── 강남 진단 ─────────
     "gangnam_halts": """
         select
@@ -113,7 +110,6 @@ DATASETS: dict[str, str] = {
         group by c.controller_id, c.family, c.controller_label, r.uturn_rule, h.snapshot_no
         order by c.controller_label, r.uturn_rule, h.snapshot_no
     """,
-
     # ───────── 실측 신호 ─────────
     "sessions": """
         select
@@ -152,7 +148,6 @@ DATASETS: dict[str, str] = {
         where m.is_vehicle_movement
         order by i.session_no, i.itst_id, i.direction_code, i.movement_code, i.interval_no
     """,
-
     # ───────── 학습 ─────────
     # ───────── 신호 예측 ─────────
     "forecast_sessions": """
@@ -163,7 +158,8 @@ DATASETS: dict[str, str] = {
         from marts.mart_forecast_session
         order by session_start_at, model_name
     """,
-    # 두 모델을 같은 녹색 시작에서 견준다(시간대 계획표가 예측한 녹색 시작만 — 비교 기준은 거의 모든 구간을 예측하므로).
+    # 모델들을 같은 녹색 시작에서 견준다(시간대 계획표가 예측한 녹색 시작만 — 비교 기준은 거의 모든 구간을 예측하므로).
+    # 여러 날 모은 계획표는 시간대 계획표와 같은 칸을 쓰므로 같은 녹색 시작을 예측한다.
     "forecast_overall": """
         with tod as (
             select session_no, itst_id, direction_code, movement_code, green_start_at, is_predicted, abs_error_s
@@ -173,10 +169,16 @@ DATASETS: dict[str, str] = {
             select session_no, itst_id, direction_code, movement_code, green_start_at, abs_error_s
             from marts.fct_forecast_green where model_name = 'last_plan' and is_predicted
         ),
+        pooled as (
+            select session_no, itst_id, direction_code, movement_code, green_start_at, abs_error_s
+            from marts.fct_forecast_green where model_name = 'pooled_plan' and is_predicted
+        ),
         paired as (
-            select tod.session_no, tod.abs_error_s as tod_error_s, last.abs_error_s as last_error_s
+            select tod.session_no, tod.abs_error_s as tod_error_s, last.abs_error_s as last_error_s,
+                   pooled.abs_error_s as pooled_error_s
             from tod
             inner join last using (session_no, itst_id, direction_code, movement_code, green_start_at)
+            left join pooled using (session_no, itst_id, direction_code, movement_code, green_start_at)
             where tod.is_predicted
         )
         select
@@ -189,8 +191,39 @@ DATASETS: dict[str, str] = {
             round(100.0 * avg((tod_error_s <= 2)::int), 1)                                  as tod_within_2s_pct,
             round((percentile_cont(0.5) within group (order by last_error_s))::numeric, 2)  as last_median_s,
             round((percentile_cont(0.9) within group (order by last_error_s))::numeric, 2)  as last_p90_s,
-            round(100.0 * avg((last_error_s <= 2)::int), 1)                                 as last_within_2s_pct
+            round(100.0 * avg((last_error_s <= 2)::int), 1)                                 as last_within_2s_pct,
+            round((percentile_cont(0.5) within group (order by pooled_error_s))::numeric, 2) as pooled_median_s,
+            round((percentile_cont(0.9) within group (order by pooled_error_s))::numeric, 2) as pooled_p90_s,
+            round(100.0 * avg((pooled_error_s <= 2)::int), 1)                               as pooled_within_2s_pct
         from paired
+    """,
+    # 모델 성적의 95% 신뢰구간(날 블록 붓스트랩)과, 두 모델이 모두 예측한 녹색 시작에서의 차이
+    "forecast_uncertainty": """
+        select subject, metric, n_days, n_greens, estimate, ci_low, ci_high, n_resamples, note
+        from marts.mart_forecast_uncertainty
+        order by subject, metric
+    """,
+    # 칸(교차로 × 요일 종류 × 시)별 성적 — 시간대 계획표가 예측한 칸만, 많이 틀린 칸부터
+    "forecast_cells": """
+        select itst_id, itst_name, day_type, hour, n_days_predicted, n_predicted, coverage_pct,
+               median_abs_error_s, p90_abs_error_s, within_2s_pct, median_signed_error_s, last_session_date
+        from marts.mart_forecast_cell
+        where model_name = 'tod_plan' and n_predicted > 0
+        order by median_abs_error_s desc, itst_id, day_type, hour
+    """,
+    # 교차로별 신호 규칙성 — 주기를 5번 넘게 본 칸(교차로 × 방향 × 동작 × 날 × 시)만 센다
+    "signal_regularity": """
+        select r.itst_id, x.itst_name,
+               count(*)                                                                          as n_cells,
+               count(*) filter (where r.is_fixed_time)                                           as n_fixed_cells,
+               round(100.0 * count(*) filter (where r.is_fixed_time) / count(*), 1)              as fixed_pct,
+               max(r.cycle_iqr_s)                                                                as worst_cycle_iqr_s,
+               round(avg(r.green_iqr_s), 1)                                                      as avg_green_iqr_s
+        from marts.mart_signal_regularity as r
+        left join marts.dim_intersection as x on x.map_key = 'realmap_fix' and x.itst_id = r.itst_id
+        where r.n_cycles >= 5
+        group by r.itst_id, x.itst_name
+        order by fixed_pct, r.itst_id
     """,
     "forecast_itst": """
         select
@@ -204,7 +237,6 @@ DATASETS: dict[str, str] = {
         from marts.mart_signal_hour_coverage
         order by day_type, hour
     """,
-
     "train_rounds": """
         select
             t.train_run_id, t.family, t.trained_on_map, m.map_label as trained_on_label, t.train_seed,
@@ -215,5 +247,29 @@ DATASETS: dict[str, str] = {
         inner join marts.dim_train_run as t using (train_run_id)
         inner join marts.dim_map as m on m.map_key = t.trained_on_map
         order by t.trained_on_map, t.family, t.train_seed, r.round_no
+    """,
+    # ───────── 운영(경고 띠 · 수집 상태) ─────────
+    "alerts_recent": """
+        select fingerprint, kind, severity, source, message, first_raised_at, last_raised_at, n_times, is_last_24h, was_notified
+        from marts.mart_alert_recent
+        order by last_raised_at desc
+    """,
+    "backup_latest": """
+        select finished_at, lake_files, lake_bytes, dump_bytes, seconds, hours_ago
+        from marts.mart_backup_latest
+    """,
+    "acknowledged_issues": """
+        select
+            issue_id, check_name, count(*) as n_intersections,
+            min(starts_at) as starts_at, max(ends_at) as ends_at, min(acknowledged_on) as acknowledged_on, min(note) as note
+        from reference.acknowledged_issues
+        group by issue_id, check_name
+        order by issue_id
+    """,
+    "freshness": """
+        select
+            max(fetched_at) as last_fetched_at,
+            round((extract(epoch from now() - max(fetched_at)) / 3600.0)::numeric, 1) as hours_ago
+        from marts.fct_signal_fetch
     """,
 }

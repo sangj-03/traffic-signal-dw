@@ -1,9 +1,10 @@
 """적재 이력: 같은 파일을 두 번 넣지 않고, 내용이 바뀐 파일은 통째로 바꿔 넣는다."""
+
 from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import psycopg
@@ -23,8 +24,18 @@ def start_batch(conn: psycopg.Connection) -> int:
     return int(row[0])
 
 
-def finish_batch(conn: psycopg.Connection, batch_id: int, *, status: str, seen: int, loaded: int,
-                 skipped: int, failed: int, rows: int, message: str | None = None) -> None:
+def finish_batch(
+    conn: psycopg.Connection,
+    batch_id: int,
+    *,
+    status: str,
+    seen: int,
+    loaded: int,
+    skipped: int,
+    failed: int,
+    rows: int,
+    message: str | None = None,
+) -> None:
     conn.execute(
         """
         UPDATE ops.load_batch
@@ -61,8 +72,7 @@ def missing_files(conn: psycopg.Connection, roots: Mapping[str, Path] | Path) ->
     return missing
 
 
-def claim_file(cur: psycopg.Cursor, *, batch_id: int, kind: str, rel_path: str, sha256: str,
-               size_bytes: int, mtime: float) -> int | None:
+def claim_file(cur: psycopg.Cursor, *, batch_id: int, kind: str, rel_path: str, sha256: str, size_bytes: int, mtime: float) -> int | None:
     """이 파일을 넣어야 하면 새 file_id를, 이미 같은 내용이 들어 있으면 None을 돌려준다.
 
     내용이 바뀐 파일은 옛 load_file 행을 지운다. raw 표가 ON DELETE CASCADE로 묶여 있어
@@ -83,7 +93,7 @@ def claim_file(cur: psycopg.Cursor, *, batch_id: int, kind: str, rel_path: str, 
         VALUES (%s, %s, %s, %s, %s, %s)
         RETURNING file_id
         """,
-        (kind, rel_path, sha256, size_bytes, datetime.fromtimestamp(mtime, tz=timezone.utc), batch_id),
+        (kind, rel_path, sha256, size_bytes, datetime.fromtimestamp(mtime, tz=UTC), batch_id),
     )
     new_row = cur.fetchone()
     assert new_row is not None

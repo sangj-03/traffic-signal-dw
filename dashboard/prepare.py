@@ -1,4 +1,5 @@
 """읽어 온 자료를 화면에 보이기 좋게 다듬는다: 한국 시간, 사람이 읽는 이름."""
+
 from __future__ import annotations
 
 import pandas as pd

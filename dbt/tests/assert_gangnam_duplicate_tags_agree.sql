@@ -4,24 +4,25 @@
 with copies as (
 
     select
-        payload ->> 'tag'                           as run_tag,
-        (payload ->> 'waiting')::numeric            as avg_waiting_time_s,
-        (payload ->> 'vehicles')::integer           as vehicles_inserted,
-        (payload ->> 'finished')::integer           as vehicles_finished
+        payload ->> 'tag' as run_tag,
+        (payload ->> 'waiting')::numeric as avg_waiting_time_s,
+        (payload ->> 'vehicles')::integer as vehicles_inserted,
+        (payload ->> 'finished')::integer as vehicles_finished
     from {{ source('raw', 'gangnam_diag_runs') }}
 
 )
 
 select
     run_tag,
-    count(*)                                as n_copies,
-    min(avg_waiting_time_s)                 as min_waiting_s,
-    max(avg_waiting_time_s)                 as max_waiting_s
+    count(*) as n_copies,
+    min(avg_waiting_time_s) as min_waiting_s,
+    max(avg_waiting_time_s) as max_waiting_s
 from copies
 group by run_tag
-having count(*) > 1
-   and (
-       max(avg_waiting_time_s) - min(avg_waiting_time_s) > 0.001
-       or min(vehicles_inserted) <> max(vehicles_inserted)
-       or min(vehicles_finished) <> max(vehicles_finished)
-   )
+having
+    count(*) > 1
+    and (
+        max(avg_waiting_time_s) - min(avg_waiting_time_s) > 0.001
+        or min(vehicles_inserted) <> max(vehicles_inserted)
+        or min(vehicles_finished) <> max(vehicles_finished)
+    )

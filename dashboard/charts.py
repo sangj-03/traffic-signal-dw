@@ -7,6 +7,7 @@
 같은 계열 안의 변형(판단 간격, 학습한 맵)은 선 모양으로 가르고, 계열은 마커 모양으로도 갈라
 색만으로 구분하지 않는다. 색 묶음은 색각 이상 구분 검사를 통과한 것이다(docs/dashboard.md).
 """
+
 from __future__ import annotations
 
 from collections.abc import Iterable
@@ -269,7 +270,9 @@ def waiting_by_demand(by_demand: pd.DataFrame, styles: pd.DataFrame, *, log_scal
     frame = by_demand.sort_values(["controller_label", "demand_vehicles"])
     color, dash, shape = _line_encodings(frame["controller_label"], styles)
     base = alt.Chart(frame).encode(
-        x=alt.X("demand_vehicles:Q", title="교통량 세트의 차량 수(대)", scale=alt.Scale(zero=False, nice=True), axis=alt.Axis(format=",.0f")),
+        x=alt.X(
+            "demand_vehicles:Q", title="교통량 세트의 차량 수(대)", scale=alt.Scale(zero=False, nice=True), axis=alt.Axis(format=",.0f")
+        ),
         y=alt.Y(
             "mean_waiting_time_s:Q",
             title=_waiting_title("평균 대기시간", log_scale),
@@ -439,7 +442,7 @@ def cycle_by_intersection(plan: pd.DataFrame) -> alt.LayerChart:
     pad = max(5.0, (high - low) * 0.1)
     scale = alt.Scale(domain=[low - pad, high + pad], nice=True)
     base = alt.Chart(frame).encode(y=alt.Y("itst_name:N", sort=frame["itst_name"].tolist(), title=None, axis=alt.Axis(labelLimit=200)))
-    axis = alt.Axis(labelOverlap="greedy", tickMinStep=1, tickCount=10)   # 범위가 넓으면 눈금을 성기게(양끝 글자가 겹치지 않게)
+    axis = alt.Axis(labelOverlap="greedy", tickMinStep=1, tickCount=10)  # 범위가 넓으면 눈금을 성기게(양끝 글자가 겹치지 않게)
     whiskers = base.mark_rule(strokeWidth=1.3, color=INK).encode(
         x=alt.X("p10_cycle_s:Q", title="신호 주기(초)", scale=scale, axis=axis), x2="p90_cycle_s:Q"
     )
@@ -581,9 +584,9 @@ def forecast_by_session(scores: pd.DataFrame) -> alt.LayerChart:
 
     구간은 띄엄띄엄 있는 사건이라 선으로 잇지 않는다. 예측이 없던 구간(범위 밖)은 점이 없다.
     """
-    columns = ["session_start_at", "model_name", "coverage_pct", "median_abs_error_s", "p90_abs_error_s",
-               "state_match_pct", "n_itst_off"]
-    frame = scores.dropna(subset=["median_abs_error_s"])[columns].copy()   # 그림에 쓰는 열만(날짜 열은 PNG로 바꿀 때 못 읽는다)
+    columns = ["session_start_at", "model_name", "coverage_pct", "median_abs_error_s", "p90_abs_error_s", "state_match_pct", "n_itst_off"]
+    frame = scores.dropna(subset=["median_abs_error_s"])[columns].copy()  # 그림에 쓰는 열만(날짜 열은 PNG로 바꿀 때 못 읽는다)
+    frame = frame[frame["model_name"].isin(FORECAST_MODEL_ORDER)]  # 두 번째 비교 모델(pooled_plan)은 표에만
     frame["model_label"] = frame["model_name"].map(FORECAST_MODEL_LABEL)
     domain = [FORECAST_MODEL_LABEL[name] for name in FORECAST_MODEL_ORDER]
     high = float(frame[["median_abs_error_s", "p90_abs_error_s"]].max().max()) if not frame.empty else 3.0
@@ -622,15 +625,11 @@ def forecast_by_session(scores: pd.DataFrame) -> alt.LayerChart:
 def forecast_by_intersection(itst: pd.DataFrame) -> alt.LayerChart:
     """교차로별 녹색 시작 오차: 중앙값(점)에서 90번째 백분위수까지(가로 선)."""
     columns = ["itst_name", "median_abs_error_s", "p90_abs_error_s", "within_2s_pct", "n_greens_predicted", "n_sessions"]
-    frame = itst.dropna(subset=["median_abs_error_s"])[columns].sort_values(
-        ["median_abs_error_s", "itst_name"], ascending=[False, True]
-    )
+    frame = itst.dropna(subset=["median_abs_error_s"])[columns].sort_values(["median_abs_error_s", "itst_name"], ascending=[False, True])
     high = float(frame["p90_abs_error_s"].max()) if not frame.empty else 3.0
     scale, ticks = _error_scale(high)
     x_title = "녹색 시작 오차(초, 대칭 로그 눈금)"
-    base = alt.Chart(frame).encode(
-        y=alt.Y("itst_name:N", sort=frame["itst_name"].tolist(), title=None, axis=alt.Axis(labelLimit=200))
-    )
+    base = alt.Chart(frame).encode(y=alt.Y("itst_name:N", sort=frame["itst_name"].tolist(), title=None, axis=alt.Axis(labelLimit=200)))
     whiskers = base.mark_rule(strokeWidth=1.3, color=INK).encode(
         x=alt.X("median_abs_error_s:Q", title=x_title, scale=scale, axis=alt.Axis(values=ticks)), x2="p90_abs_error_s:Q"
     )
@@ -665,15 +664,22 @@ def hour_coverage(coverage: pd.DataFrame) -> alt.LayerChart:
         ],
     )
     empty = base.transform_filter("datum.n_days == 0").mark_rect(color=EMPTY_CELL, stroke=SURFACE, strokeWidth=2)
-    filled = base.transform_filter("datum.n_days > 0").mark_rect(stroke=SURFACE, strokeWidth=2).encode(
-        color=alt.Color(
-            "n_days:Q",
-            title="받은 날 수",
-            scale=alt.Scale(domain=[1, top], range=COVERAGE_RAMP),
-            legend=alt.Legend(
-                orient="bottom", direction="horizontal", gradientLength=180, format="d",
-                values=list(range(1, top + 1)) if top <= 8 else alt.Undefined,   # 날 수는 정수라 정수 눈금만
-            ),
+    filled = (
+        base.transform_filter("datum.n_days > 0")
+        .mark_rect(stroke=SURFACE, strokeWidth=2)
+        .encode(
+            color=alt.Color(
+                "n_days:Q",
+                title="받은 날 수",
+                scale=alt.Scale(domain=[1, top], range=COVERAGE_RAMP),
+                legend=alt.Legend(
+                    orient="bottom",
+                    direction="horizontal",
+                    gradientLength=180,
+                    format="d",
+                    values=list(range(1, top + 1)) if top <= 8 else alt.Undefined,  # 날 수는 정수라 정수 눈금만
+                ),
+            )
         )
     )
     return alt.layer(empty, filled).properties(autosize=FIT_WIDTH, height=alt.Step(30))

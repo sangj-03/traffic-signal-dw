@@ -4,10 +4,11 @@
 
 select distinct
     runs.checkpoint_path,
-    runs.train_round            as evaluated_round,
-    train_runs.selected_round   as selected_round
+    runs.train_round as evaluated_round,
+    train_runs.selected_round
 from {{ ref('fct_eval_run') }} as runs
 inner join {{ ref('dim_train_run') }} as train_runs
     on runs.checkpoint_path = train_runs.weights_dir || '/best.pt'
-where runs.train_round is not null
-  and runs.train_round <> train_runs.selected_round
+where
+    runs.train_round is not null
+    and runs.train_round <> train_runs.selected_round

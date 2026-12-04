@@ -24,12 +24,12 @@ renamed as (
     select
         file_id,
         rel_path,
-        parts[1]            as eval_set_key,
-        parts[2]            as method_key,
-        parts[3]            as demand_name,
-        parts[6]::integer   as train_seed,
-        parts[7]::integer   as train_round,
-        parts[5]::integer   as offset_seed,
+        parts[1] as eval_set_key,
+        parts[2] as method_key,
+        parts[3] as demand_name,
+        parts[6]::integer as train_seed,
+        parts[7]::integer as train_round,
+        parts[5]::integer as offset_seed,
         n_vehicles,
         waits
     from source
@@ -37,6 +37,7 @@ renamed as (
 )
 
 select
-    {{ surrogate_key(["'team_eval'", 'eval_set_key', 'method_key', 'demand_name', 'train_seed', 'train_round', 'offset_seed']) }} as eval_run_id,
+    {{ surrogate_key(["'team_eval'", 'eval_set_key', 'method_key', 'demand_name', 'train_seed', 'train_round', 'offset_seed']) }}
+        as eval_run_id,
     *
 from renamed

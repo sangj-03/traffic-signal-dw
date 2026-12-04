@@ -1,4 +1,5 @@
 """설정 읽기. 값은 환경 변수가 먼저이고, 없으면 프로젝트의 .env 파일에서 읽는다."""
+
 from __future__ import annotations
 
 import os
@@ -68,8 +69,7 @@ def load_role_settings(env_file: Path | None = None):
     """계정을 맞출 때 쓰는 설정. 비밀번호가 없는 계정은 만들지 않는다."""
     from .admin import RoleSettings
 
-    names = ("POSTGRES_USER", "POSTGRES_DB", "READER_USER", "READER_PASSWORD",
-             "AIRFLOW_DB_USER", "AIRFLOW_DB_PASSWORD", "AIRFLOW_DB_NAME")
+    names = ("POSTGRES_USER", "POSTGRES_DB", "READER_USER", "READER_PASSWORD", "AIRFLOW_DB_USER", "AIRFLOW_DB_PASSWORD", "AIRFLOW_DB_NAME")
     values = read_env_file(env_file or PROJECT_ROOT / ".env")
     values.update({k: v for k, v in os.environ.items() if k in names})
     return RoleSettings(
@@ -86,6 +86,7 @@ def load_role_settings(env_file: Path | None = None):
 @dataclass(frozen=True)
 class CollectSettings:
     """수집기 설정. DB 설정이 없어도 읽힌다(수집은 DB에 붙지 않는다)."""
+
     lake_root: Path
     key_file: Path
     max_calls_per_day: int

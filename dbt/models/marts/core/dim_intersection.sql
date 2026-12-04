@@ -3,7 +3,10 @@
 
 with networks as (
 
-    select map_key, signals from {{ ref('stg_maps__networks') }}
+    select
+        map_key,
+        signals
+    from {{ ref('stg_maps__networks') }}
 
 ),
 
@@ -11,10 +14,10 @@ signals as (
 
     select
         networks.map_key,
-        signal.value ->> 'tl_id'                    as tl_id,
-        (signal.value ->> 'n_in_edges')::integer    as n_approaches,
-        (signal.value ->> 'n_in_lanes')::integer    as n_incoming_lanes,
-        (signal.value ->> 'n_links')::integer       as n_controlled_links
+        signal.value ->> 'tl_id' as tl_id,
+        (signal.value ->> 'n_in_edges')::integer as n_approaches,
+        (signal.value ->> 'n_in_lanes')::integer as n_incoming_lanes,
+        (signal.value ->> 'n_links')::integer as n_controlled_links
     from networks
     cross join lateral jsonb_array_elements(networks.signals) as signal (value)
 
@@ -22,7 +25,11 @@ signals as (
 
 matched as (
 
-    select distinct tl_id, itst_id, itst_name, match_dist_m
+    select distinct
+        tl_id,
+        itst_id,
+        itst_name,
+        match_dist_m
     from {{ ref('stg_gangnam__tl_links') }}
 
 ),
@@ -50,6 +57,7 @@ select
     crossroads.lane_width_m
 from signals
 left join matched
-    on signals.map_key = 'realmap_fix'
-    and signals.tl_id = matched.tl_id
+    on
+        signals.map_key = 'realmap_fix'
+        and signals.tl_id = matched.tl_id
 left join crossroads using (itst_id)

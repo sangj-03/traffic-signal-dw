@@ -6,6 +6,7 @@
   - 파일 하나가 깨져도 나머지는 들어가고, 깨진 파일의 옛 내용은 그대로 남는다.
   - DB에 절대 경로와 계정 이름이 남지 않는다.
 """
+
 from __future__ import annotations
 
 import json
@@ -36,7 +37,7 @@ def test_first_load_puts_every_source_kind_in_raw(conn, source_root: Path):
     assert count(conn, "raw.team_eval_runs") == 2
     assert count(conn, "raw.train_rounds") == 2
     assert count(conn, "raw.tdata_crossroads") == 2
-    assert count(conn, "raw.tdata_signal_fetches") == 2          # 빈 줄은 건너뛴다
+    assert count(conn, "raw.tdata_signal_fetches") == 2  # 빈 줄은 건너뛴다
     assert count(conn, "raw.map_stats") == 1
 
     status, files_loaded, rows_loaded = conn.execute(
@@ -56,7 +57,7 @@ def test_values_arrive_as_received(conn, source_root: Path):
     line_no, fetch_ms, n_rows = conn.execute(
         "SELECT line_no, fetch_ms, n_rows FROM raw.tdata_signal_fetches ORDER BY line_no DESC LIMIT 1"
     ).fetchone()
-    assert (line_no, fetch_ms, n_rows) == (3, 1795000002000, 2)   # 줄 번호는 원본 파일의 줄 그대로
+    assert (line_no, fetch_ms, n_rows) == (3, 1795000002000, 2)  # 줄 번호는 원본 파일의 줄 그대로
 
     method = conn.execute("SELECT payload ->> 'method' FROM raw.team_eval_runs WHERE row_no = 2").fetchone()[0]
     assert method == "colight_valid_best"
@@ -93,13 +94,15 @@ def test_changed_file_replaces_its_old_rows(conn, source_root: Path):
     old_file_id = conn.execute("SELECT file_id FROM ops.load_file WHERE rel_path = %s", (RUNS_CSV,)).fetchone()[0]
 
     path = source_root / RUNS_CSV
-    path.write_text(path.read_text(encoding="utf-8") + "maxpressure,MaxPressure,,,seed_0001,,,80.4,25.0,250.0,260.0,3,3,0\n", encoding="utf-8")
+    path.write_text(
+        path.read_text(encoding="utf-8") + "maxpressure,MaxPressure,,,seed_0001,,,80.4,25.0,250.0,260.0,3,3,0\n", encoding="utf-8"
+    )
     result = run_load(conn, source_root)
 
     assert (result.loaded, result.skipped) == (1, 10)
     assert count(conn, "raw.team_eval_runs") == 3
     files = conn.execute("SELECT file_id, n_rows FROM ops.load_file WHERE rel_path = %s", (RUNS_CSV,)).fetchall()
-    assert len(files) == 1 and files[0][1] == 3                   # 이력은 파일당 한 줄
+    assert len(files) == 1 and files[0][1] == 3  # 이력은 파일당 한 줄
     assert files[0][0] != old_file_id
     assert conn.execute("SELECT count(*) FROM raw.team_eval_runs WHERE file_id = %s", (old_file_id,)).fetchone()[0] == 0
 
@@ -140,7 +143,7 @@ def test_file_removed_from_source_is_reported_not_deleted(conn, source_root: Pat
     result = run_load(conn, source_root)
 
     assert result.seen == 10
-    assert count(conn, "raw.team_eval_runs") == 2                 # 받은 것은 지우지 않는다
+    assert count(conn, "raw.team_eval_runs") == 2  # 받은 것은 지우지 않는다
     assert missing_files(conn, source_root) == [("team_eval_runs", RUNS_CSV)]
 
 

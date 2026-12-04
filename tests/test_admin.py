@@ -1,4 +1,5 @@
 """계정 · 권한과 .env 비밀 값 검사."""
+
 from __future__ import annotations
 
 import base64
@@ -16,8 +17,8 @@ from ingest.db import connect
 from ingest.envfile import GENERATORS, fill_missing_secrets
 from ingest.settings import Settings, read_env_file
 
-
 # ───────── .env 비밀 값 ─────────
+
 
 def test_fill_creates_only_missing_values_and_keeps_the_rest(tmp_path: Path):
     env = tmp_path / ".env"
@@ -29,11 +30,11 @@ def test_fill_creates_only_missing_values_and_keeps_the_rest(tmp_path: Path):
     assert set(created) == set(GENERATORS) - {"READER_PASSWORD"}
     assert values["READER_PASSWORD"] == "already-set" and values["POSTGRES_USER"] == "dw"
     assert values["POSTGRES_PASSWORD"] not in ("", "change-me")
-    assert len(base64.urlsafe_b64decode(values["AIRFLOW_FERNET_KEY"])) == 32      # Fernet 키 규격
-    assert env.read_text(encoding="utf-8").startswith("# 설명\n")                # 주석과 순서는 그대로
-    assert stat.S_IMODE(env.stat().st_mode) == 0o600                              # 나만 읽는다
+    assert len(base64.urlsafe_b64decode(values["AIRFLOW_FERNET_KEY"])) == 32  # Fernet 키 규격
+    assert env.read_text(encoding="utf-8").startswith("# 설명\n")  # 주석과 순서는 그대로
+    assert stat.S_IMODE(env.stat().st_mode) == 0o600  # 나만 읽는다
 
-    assert fill_missing_secrets(env) == []                                        # 다시 돌려도 바뀌지 않는다
+    assert fill_missing_secrets(env) == []  # 다시 돌려도 바뀌지 않는다
     assert read_env_file(env) == values
 
 
@@ -47,14 +48,19 @@ def test_generated_values_are_safe_inside_a_connection_url(tmp_path: Path):
 
 # ───────── 계정 · 권한 ─────────
 
+
 @pytest.fixture
 def roles(test_database: Settings):
     """이 검사만 쓰는 계정 이름. 끝나면 계정과 Airflow DB를 지운다."""
     tag = uuid.uuid4().hex[:8]
     settings = RoleSettings(
-        owner=test_database.pg_user, warehouse_db=test_database.pg_db,
-        reader_user=f"test_reader_{tag}", reader_password=f"r{tag}",
-        airflow_user=f"test_airflow_{tag}", airflow_password=f"a{tag}", airflow_db=f"test_airflow_db_{tag}",
+        owner=test_database.pg_user,
+        warehouse_db=test_database.pg_db,
+        reader_user=f"test_reader_{tag}",
+        reader_password=f"r{tag}",
+        airflow_user=f"test_airflow_{tag}",
+        airflow_password=f"a{tag}",
+        airflow_db=f"test_airflow_db_{tag}",
     )
     with connect(test_database) as conn:
         conn.execute("CREATE SCHEMA IF NOT EXISTS marts")
@@ -79,12 +85,12 @@ def login(base: Settings, user: str, password: str, dbname: str | None = None) -
 def test_reader_can_read_marts_and_nothing_else(roles, test_database: Settings):
     conn, settings = roles
     ensure_roles(conn, settings)
-    ensure_roles(conn, settings)                                                  # 두 번 돌려도 된다
+    ensure_roles(conn, settings)  # 두 번 돌려도 된다
 
     with login(test_database, settings.reader_user, settings.reader_password) as reader:
         assert reader.execute("SELECT n FROM marts.fct_demo").fetchone() == (1,)
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            reader.execute("SELECT count(*) FROM raw.team_eval_runs")             # 받은 그대로의 층은 못 본다
+            reader.execute("SELECT count(*) FROM raw.team_eval_runs")  # 받은 그대로의 층은 못 본다
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             reader.execute("SELECT count(*) FROM ops.load_file")
         with pytest.raises((psycopg.errors.InsufficientPrivilege, psycopg.errors.ReadOnlySqlTransaction)):
@@ -105,9 +111,9 @@ def test_airflow_account_gets_its_own_database_and_cannot_open_the_warehouse(rol
     assert any("만듦" in line for line in done)
 
     with login(test_database, settings.airflow_user, settings.airflow_password, settings.airflow_db) as airflow:
-        airflow.execute("CREATE TABLE meta_check (n int)")                        # 제 DB에서는 표를 만들 수 있다
+        airflow.execute("CREATE TABLE meta_check (n int)")  # 제 DB에서는 표를 만들 수 있다
     with pytest.raises(psycopg.OperationalError):
-        login(test_database, settings.airflow_user, settings.airflow_password)    # 웨어하우스 DB에는 못 붙는다
+        login(test_database, settings.airflow_user, settings.airflow_password)  # 웨어하우스 DB에는 못 붙는다
 
     again = ensure_roles(conn, settings)
     assert any("이미 있음" in line for line in again)
@@ -118,24 +124,26 @@ def test_accounts_without_a_password_are_skipped(roles):
     conn, settings = roles
     done = ensure_roles(conn, dataclasses.replace(settings, reader_password=None, airflow_password=None))
     assert sum("건너뜀" in line for line in done) == 2
-    assert conn.execute("SELECT count(*) FROM pg_roles WHERE rolname IN (%s, %s)",
-                        (settings.reader_user, settings.airflow_user)).fetchone() == (0,)
+    assert conn.execute(
+        "SELECT count(*) FROM pg_roles WHERE rolname IN (%s, %s)", (settings.reader_user, settings.airflow_user)
+    ).fetchone() == (0,)
 
 
 # ───────── 예시 자료용 DB ─────────
+
 
 @pytest.mark.db
 def test_database_is_created_once_and_only_demo_names_can_be_dropped(test_database: Settings):
     demo = {**test_database.conn_kwargs(), "dbname": f"signal_dw_test_{uuid.uuid4().hex[:8]}_demo"}
     try:
         assert ensure_database(demo).endswith("만듦")
-        assert ensure_database(demo).endswith("이미 있음")                         # 다시 돌려도 된다
+        assert ensure_database(demo).endswith("이미 있음")  # 다시 돌려도 된다
         with psycopg.connect(**demo) as inside:
             assert inside.execute("SELECT current_database()").fetchone() == (demo["dbname"],)
         assert drop_demo_database(demo).endswith("지움")
         with connect(test_database) as conn:
             assert conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (demo["dbname"],)).fetchone() is None
-        assert drop_demo_database(demo).endswith("지움")                          # 없어도 실패하지 않는다
+        assert drop_demo_database(demo).endswith("지움")  # 없어도 실패하지 않는다
     finally:
         with connect(test_database) as conn:
             conn.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(demo["dbname"])))

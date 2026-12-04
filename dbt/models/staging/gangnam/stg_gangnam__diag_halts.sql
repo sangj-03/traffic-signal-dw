@@ -17,7 +17,7 @@ snapshots as (
     select
         source.run_tag,
         snapshot.ordinality::integer as snapshot_no,
-        snapshot.value               as halted_by_signal,
+        snapshot.value as halted_by_signal,
         source.payload
     from source
     cross join lateral jsonb_array_elements(source.payload -> 'halt_by_light') with ordinality as snapshot (value, ordinality)
@@ -25,12 +25,12 @@ snapshots as (
 )
 
 select
-    {{ surrogate_key(["'gangnam_diag'", 'snapshots.run_tag']) }}     as eval_run_id,
+    {{ surrogate_key(["'gangnam_diag'", 'snapshots.run_tag']) }} as eval_run_id,
     snapshots.run_tag,
     snapshots.snapshot_no,
-    halted.ordinality::integer                                        as signal_no,
+    halted.ordinality::integer as signal_no,
     snapshots.payload -> 'lights' ->> (halted.ordinality::integer - 1) as tl_id,
-    (halted.value #>> '{}')::integer                                  as halted_vehicles,
+    (halted.value #>> '{}')::integer as halted_vehicles,
     (snapshots.payload -> 'halt_uturn_lanes' ->> (snapshots.snapshot_no - 1))::integer as halted_on_uturn_lanes
 from snapshots
 cross join lateral jsonb_array_elements(snapshots.halted_by_signal) with ordinality as halted (value, ordinality)

@@ -12,6 +12,7 @@
 이 파일은 수집 일정(signal_pipeline.py)과 검사(tests/test_predict.py)가 함께 읽는다.
 앞으로 7일의 시각 보기: python airflow/dags/collect_times.py (또는 make schedule)
 """
+
 from __future__ import annotations
 
 from datetime import date

@@ -7,6 +7,7 @@
   - 학습 모델만 신호 사용 비중과 가장 오래 유지한 시간이 있고, 한 실행만 5초마다의 신호 기록이 있다.
 같은 조건의 실행은 결과가 같다(시뮬레이션이 결정적이라는 가정).
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -14,18 +15,40 @@ from pathlib import Path
 
 import numpy as np
 
-from .experiments import (BASE_WAIT_S, DEMAND_BASE, ENV_UTURN_FACTOR, FAMILY_FACTOR, MODEL_FAMILY, MP_INTERVAL_FACTOR,
-                          OTHER_MAP_FACTOR, outcome, weights_dir, write_csv, write_json)
+from .experiments import (
+    BASE_WAIT_S,
+    DEMAND_BASE,
+    ENV_UTURN_FACTOR,
+    FAMILY_FACTOR,
+    MODEL_FAMILY,
+    MP_INTERVAL_FACTOR,
+    OTHER_MAP_FACTOR,
+    outcome,
+    weights_dir,
+    write_csv,
+    write_json,
+)
 from .world import REAL_MAP, Signal, rng_for
 
 GANGNAM_DIR = "team_eval/final/repro_gangnam"
 METHOD_FAMILY = {"maxpressure": "max_pressure", "colight": "colight", "twohop": "twohop_colight"}
 UTURN_FACTOR = {"env": ENV_UTURN_FACTOR, "left": 1.6, "follow": 1.15, "always": 1.0}
-UTURN_SHARE = 0.165              # 전체 차량 가운데 유턴하는 차량의 몫
-N_DECISIONS = 720                # 5초마다 한 번, 한 시간
+UTURN_SHARE = 0.165  # 전체 차량 가운데 유턴하는 차량의 몫
+N_DECISIONS = 720  # 5초마다 한 번, 한 시간
 
-_RESULT_COLUMNS = ("waiting", "speed", "finished", "vehicles", "not_inserted", "ut_fin", "other_fin",
-                   "halt_end", "halt_ut_end", "qmax", "sec")
+_RESULT_COLUMNS = (
+    "waiting",
+    "speed",
+    "finished",
+    "vehicles",
+    "not_inserted",
+    "ut_fin",
+    "other_fin",
+    "halt_end",
+    "halt_ut_end",
+    "qmax",
+    "sec",
+)
 _CONDITION_COLUMNS = ("uturn", "keep", "clip", "no2hop", "seed", "phases4")
 HEADER_PLAIN = ("tag", "method", *_CONDITION_COLUMNS, *_RESULT_COLUMNS)
 HEADER_WITH_WEIGHTS = ("tag", "method", "weights", "route", *_CONDITION_COLUMNS, *_RESULT_COLUMNS)
@@ -33,15 +56,15 @@ HEADER_WITH_WEIGHTS = ("tag", "method", "weights", "route", *_CONDITION_COLUMNS,
 
 @dataclass(frozen=True)
 class DiagRun:
-    table: str                  # 결과표 이름
+    table: str  # 결과표 이름
     tag: str
-    method: str                 # maxpressure · colight · twohop
-    uturn: str                  # env · left · follow · always
+    method: str  # maxpressure · colight · twohop
+    uturn: str  # env · left · follow · always
     sumo_seed: int
-    keep: bool = False          # 빈 신호 자리를 남긴다
-    clip: float | None = None   # 모델 입력 상한
-    no2hop: bool = False        # 두 칸 이웃 정보를 뺀다
-    weights: str = ""           # 빈 값 · 이름표 · 가중치 경로
+    keep: bool = False  # 빈 신호 자리를 남긴다
+    clip: float | None = None  # 모델 입력 상한
+    no2hop: bool = False  # 두 칸 이웃 정보를 뺀다
+    weights: str = ""  # 빈 값 · 이름표 · 가중치 경로
     mp_interval: int = 20
     trained_on: str = "6x6"
     train_seed: int = 0
@@ -83,29 +106,50 @@ def diag_runs(root: Path) -> list[DiagRun]:
             runs.append(DiagRun("diag_results", f"{method}_follow_keep_clip3_s{s}", method, "follow", s, keep=True, clip=3.0))
     runs.append(DiagRun("diag_results", "twohop_follow_no2hop_s0", "twohop", "follow", 0, no2hop=True))
     for s in range(3):
-        runs.append(DiagRun("diag_results", f"twohop_follow_keep_clip3_no2hop_s{s}", "twohop", "follow", s,
-                            keep=True, clip=3.0, no2hop=True))
+        runs.append(
+            DiagRun("diag_results", f"twohop_follow_keep_clip3_no2hop_s{s}", "twohop", "follow", s, keep=True, clip=3.0, no2hop=True)
+        )
 
     # 다른 맵(뉴욕)에서 학습한 모델
     for model, family in MODEL_FAMILY.items():
         method = "colight" if family == "colight" else "twohop"
         for train_seed in (0, 1):
             for s in range(3):
-                runs.append(DiagRun(
-                    "ny_trained_gangnam", f"ny_{model}_t{train_seed}_always_s{s}", method, "always", s,
-                    weights=f"{weights_dir(root, 'ny28x7', family, train_seed)}/best.pt", trained_on="ny28x7", train_seed=train_seed,
-                ))
+                runs.append(
+                    DiagRun(
+                        "ny_trained_gangnam",
+                        f"ny_{model}_t{train_seed}_always_s{s}",
+                        method,
+                        "always",
+                        s,
+                        weights=f"{weights_dir(root, 'ny28x7', family, train_seed)}/best.pt",
+                        trained_on="ny28x7",
+                        train_seed=train_seed,
+                    )
+                )
     # MaxPressure의 판단 간격. 20초(기본)는 diag_results에도 있는 실행이다
     for s in range(3):
         runs.append(DiagRun("mp_interval_gangnam", f"maxpressure_always_s{s}", "maxpressure", "always", s, weights="team_6x6_seed0"))
     for interval in (10, 15, 5):
         for s in range(3):
-            runs.append(DiagRun("mp_interval_gangnam", f"maxpressure_always_s{s}_mp{interval}", "maxpressure", "always", s,
-                                weights="team_6x6_seed0", mp_interval=interval))
+            runs.append(
+                DiagRun(
+                    "mp_interval_gangnam",
+                    f"maxpressure_always_s{s}_mp{interval}",
+                    "maxpressure",
+                    "always",
+                    s,
+                    weights="team_6x6_seed0",
+                    mp_interval=interval,
+                )
+            )
     # 신호 기록을 남긴 실행과, 가중치 경로를 직접 준 확인용 실행(둘 다 colight_always_s0과 같은 조건)
     runs.append(DiagRun("phaseops", "phaseops_colight_always_s0", "colight", "always", 0, weights="team_6x6_seed0", with_phase_log=True))
-    runs.append(DiagRun("sanity_check", "sanity_colight_always_s0", "colight", "always", 0,
-                        weights=f"{weights_dir(root, '6x6', 'colight', 0)}/best.pt"))
+    runs.append(
+        DiagRun(
+            "sanity_check", "sanity_colight_always_s0", "colight", "always", 0, weights=f"{weights_dir(root, '6x6', 'colight', 0)}/best.pt"
+        )
+    )
     return runs
 
 
@@ -117,7 +161,7 @@ def _phase_log(rng: np.random.Generator, signals: list[Signal]) -> np.ndarray:
         step = 0
         while step < N_DECISIONS:
             hold = 2 + int(rng.geometric(0.22))
-            log[step:step + hold, j] = phase
+            log[step : step + hold, j] = phase
             step += hold
             if rng.random() < 0.7:
                 phase = (phase + 1) % signal.n_phases
@@ -132,7 +176,7 @@ def _phase_stats(log: np.ndarray, signals: list[Signal]) -> tuple[list[dict[str,
     for j, signal in enumerate(signals):
         column = log[:, j]
         values = [round(float(np.mean(column == phase)), 3) for phase in range(signal.n_phases)]
-        values[int(np.argmax(values))] = round(values[int(np.argmax(values))] + (1.0 - sum(values)), 3)   # 반올림한 합을 1로 맞춘다
+        values[int(np.argmax(values))] = round(values[int(np.argmax(values))] + (1.0 - sum(values)), 3)  # 반올림한 합을 1로 맞춘다
         shares.append({str(phase): value for phase, value in enumerate(values)})
         switches = np.flatnonzero(np.diff(column) != 0)
         edges = np.concatenate(([-1], switches, [len(column) - 1]))
@@ -163,7 +207,7 @@ def _simulate(seed: int, run: DiagRun, signals: list[Signal]) -> tuple[dict[str,
 
     # 1분마다 교차로별로 멈춰 있던 차량. 환경 규칙에서는 시간이 갈수록 쌓인다.
     n_snapshots = 60 if run.learned else 61
-    busy = rng_for(seed, "gangnam-busy").lognormal(0, 0.5, size=len(signals))     # 교차로마다의 붐빔(실행과 무관하게 같다)
+    busy = rng_for(seed, "gangnam-busy").lognormal(0, 0.5, size=len(signals))  # 교차로마다의 붐빔(실행과 무관하게 같다)
     busy = busy / busy.sum()
     halts, uturn_halts = [], []
     for n in range(n_snapshots):
@@ -208,7 +252,7 @@ def _simulate(seed: int, run: DiagRun, signals: list[Signal]) -> tuple[dict[str,
 
 def write_gangnam(root: Path, seed: int, signals: list[Signal]) -> int:
     """결과표 5개와 실행마다의 상세를 쓴다. 실행(tag) 수를 돌려준다."""
-    ordered = sorted(signals, key=lambda signal: signal.tl_id)      # 상세의 교차로 순서는 이름순
+    ordered = sorted(signals, key=lambda signal: signal.tl_id)  # 상세의 교차로 순서는 이름순
     four_phase = sum(signal.n_phases == 4 for signal in ordered)
     tables: dict[str, list[dict[str, object]]] = {}
     tags: set[str] = set()
@@ -217,19 +261,21 @@ def write_gangnam(root: Path, seed: int, signals: list[Signal]) -> int:
         if run.with_phase_log or run.tag not in tags:
             write_json(root / GANGNAM_DIR / f"diag_{run.tag}.json", detail)
         tags.add(run.tag)
-        tables.setdefault(run.table, []).append({
-            "tag": run.tag,
-            "method": run.method,
-            "weights": run.weights,
-            "route": "seed_0001.rou.xml",
-            "uturn": run.uturn,
-            "keep": str(run.keep),
-            "clip": "" if run.clip is None else f"{run.clip:.1f}",
-            "no2hop": str(run.no2hop),
-            "seed": run.sumo_seed,
-            "phases4": four_phase,
-            **columns,
-        })
+        tables.setdefault(run.table, []).append(
+            {
+                "tag": run.tag,
+                "method": run.method,
+                "weights": run.weights,
+                "route": "seed_0001.rou.xml",
+                "uturn": run.uturn,
+                "keep": str(run.keep),
+                "clip": "" if run.clip is None else f"{run.clip:.1f}",
+                "no2hop": str(run.no2hop),
+                "seed": run.sumo_seed,
+                "phases4": four_phase,
+                **columns,
+            }
+        )
     for table, rows in tables.items():
         header = HEADER_PLAIN if table == "diag_results" else HEADER_WITH_WEIGHTS
         write_csv(root / GANGNAM_DIR / f"{table}.csv", header, [{column: row[column] for column in header} for row in rows])

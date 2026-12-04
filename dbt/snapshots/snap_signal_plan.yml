@@ -1,0 +1,26 @@
+version: 2
+
+# 신호 계획표의 이력(SCD2). 원본 ml.signal_plan은 채점(python -m predict score) 때마다 통째로 지우고 다시 쓰므로,
+# 어느 칸의 계획이 언제 어떻게 바뀌었는지는 원본에 남지 않는다. 이 스냅숏이 채점 뒤마다(forecast 작업) 칸별로 판을 쌓는다.
+#   칸 = 판(model_version) · 요일 종류 · 시 · 교차로 · 방향 · 동작
+#   새 판 = 주기 · 위상 · 녹색 · 황색 · 배운 날 가운데 하나라도 바뀐 것. 칸이 사라지면 그 판을 닫는다(hard_deletes: invalidate).
+
+snapshots:
+  - name: snap_signal_plan
+    relation: source('ml', 'signal_plan')
+    description: >
+      시간대 계획표의 칸별 판 이력. dbt_valid_from ~ dbt_valid_to 동안 그 칸의 계획이 이 값이었다(지금 것은 dbt_valid_to가 비어 있다).
+      기록은 2026-12-05부터다. 그 전의 바뀜은 원본이 덮어써서 남아 있지 않다.
+    config:
+      schema: snapshots
+      unique_key: [model_version, day_type, hour, itst_id, direction_code, movement_code]
+      strategy: check
+      check_cols: [cycle_s, phase_s, green_s, yellow_s, source_date]
+      hard_deletes: invalidate
+      tags: ["forecast"]
+    columns:
+      - name: dbt_valid_from
+        description: 이 판이 쓰이기 시작한 때(스냅숏을 찍은 시각).
+        data_tests: [not_null]
+      - name: dbt_valid_to
+        description: 이 판이 끝난 때. 지금 쓰는 판이면 비어 있다.

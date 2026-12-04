@@ -13,6 +13,7 @@
 
 DB에는 붙지 않는다. DB가 내려가 있어도 수집은 계속되고, 적재는 나중에 한꺼번에 하면 된다.
 """
+
 from __future__ import annotations
 
 import fcntl
@@ -23,19 +24,35 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Iterable
 from zoneinfo import ZoneInfo
 
 ENDPOINT = "https://t-data.seoul.go.kr/apig/apiman-gateway/tapi/v2xSignalPhaseTimingFusionCurrentInfo/1.0"
-GANGNAM_SGG_CD = "11230"          # 강남구(옛 행정 코드). 한 번 부르면 구 전체 교차로가 온다
+GANGNAM_SGG_CD = "11230"  # 강남구(옛 행정 코드). 한 번 부르면 구 전체 교차로가 온다
 # 시뮬레이션 맵에 있는 16개 교차로. 구 전체(약 290곳)를 남기면 하루 300 MB씩 늘어나므로 이 16곳만 남긴다.
-MAP_ITST_IDS = frozenset({
-    "2212", "2214", "2217", "2219", "2946", "2967", "2984", "3002",
-    "3009", "3019", "3021", "3022", "3048", "3049", "3199", "3211",
-})
+MAP_ITST_IDS = frozenset(
+    {
+        "2212",
+        "2214",
+        "2217",
+        "2219",
+        "2946",
+        "2967",
+        "2984",
+        "3002",
+        "3009",
+        "3019",
+        "3021",
+        "3022",
+        "3048",
+        "3049",
+        "3199",
+        "3211",
+    }
+)
 KST = ZoneInfo("Asia/Seoul")
 DAILY_API_LIMIT = 1000
 
@@ -45,6 +62,7 @@ class RateLimited(Exception):
 
 
 # ───────────────────────── 키 ─────────────────────────
+
 
 def read_key(path: Path) -> str:
     key = path.expanduser().read_text(encoding="utf-8").strip()
@@ -63,11 +81,12 @@ def redact(text: str, key: str) -> str:
 
 # ───────────────────────── API 호출 ─────────────────────────
 
+
 @dataclass(frozen=True)
 class FetchResult:
-    rows: list[dict]                # 남길 교차로의 메시지(빈 값인 칸은 뺀다)
-    n_received: int                 # 응답에 들어 있던 교차로 수
-    remaining: int | None           # 응답이 알려 준 오늘 남은 호출 수(없으면 None)
+    rows: list[dict]  # 남길 교차로의 메시지(빈 값인 칸은 뺀다)
+    n_received: int  # 응답에 들어 있던 교차로 수
+    remaining: int | None  # 응답이 알려 준 오늘 남은 호출 수(없으면 None)
 
 
 def _header_int(headers, name: str) -> int | None:
@@ -78,13 +97,17 @@ def _header_int(headers, name: str) -> int | None:
         return None
 
 
-def make_fetcher(key: str, *, sgg_cd: str = GANGNAM_SGG_CD, itst_ids: Iterable[str] | None = MAP_ITST_IDS,
-                 timeout_s: float = 10.0, opener: Callable = urllib.request.urlopen) -> Callable[[], FetchResult]:
+def make_fetcher(
+    key: str,
+    *,
+    sgg_cd: str = GANGNAM_SGG_CD,
+    itst_ids: Iterable[str] | None = MAP_ITST_IDS,
+    timeout_s: float = 10.0,
+    opener: Callable = urllib.request.urlopen,
+) -> Callable[[], FetchResult]:
     """API를 한 번 부르는 함수를 만든다. `itst_ids`가 None이면 받은 교차로를 모두 남긴다."""
     keep = None if itst_ids is None else frozenset(itst_ids)
-    url = ENDPOINT + "?" + urllib.parse.urlencode(
-        {"sggCd": sgg_cd, "type": "json", "pageNo": 1, "numOfRows": 1000, "apikey": key}
-    )
+    url = ENDPOINT + "?" + urllib.parse.urlencode({"sggCd": sgg_cd, "type": "json", "pageNo": 1, "numOfRows": 1000, "apikey": key})
 
     def fetch() -> FetchResult:
         request = urllib.request.Request(url, headers={"User-Agent": "signal-collector"})
@@ -95,7 +118,7 @@ def make_fetcher(key: str, *, sgg_cd: str = GANGNAM_SGG_CD, itst_ids: Iterable[s
         except urllib.error.HTTPError as exc:
             if exc.code == 429:
                 raise RateLimited("HTTP 429") from None
-            raise RuntimeError(f"HTTP {exc.code}") from None        # 원래 예외에는 주소(키)가 들어 있다
+            raise RuntimeError(f"HTTP {exc.code}") from None  # 원래 예외에는 주소(키)가 들어 있다
         except Exception as exc:
             raise RuntimeError(redact(f"{type(exc).__name__}: {exc}", key)) from None
         try:
@@ -116,11 +139,11 @@ def make_fetcher(key: str, *, sgg_cd: str = GANGNAM_SGG_CD, itst_ids: Iterable[s
 
 # ───────────────────────── 하루 호출 수 ─────────────────────────
 
+
 class DailyQuota:
     """그날(한국 시간) 쓴 호출 수를 파일로 센다. 호출하기 전에 먼저 적는다(실패한 호출도 한도에 들어갈 수 있다)."""
 
-    def __init__(self, directory: Path, *, max_calls: int, remaining_floor: int = 30,
-                 clock: Callable[[], float] = time.time) -> None:
+    def __init__(self, directory: Path, *, max_calls: int, remaining_floor: int = 30, clock: Callable[[], float] = time.time) -> None:
         if max_calls > DAILY_API_LIMIT:
             raise ValueError(f"하루 호출 수는 API 한도({DAILY_API_LIMIT})를 넘을 수 없습니다")
         self.directory = directory
@@ -175,6 +198,7 @@ class DailyQuota:
 
 # ───────────────────────── 파일 ─────────────────────────
 
+
 def finalize_part(part: Path) -> Path | None:
     """.part 파일을 .jsonl.gz로 바꾼다. 온전한 줄만 옮기고, 한 줄도 없으면 지우고 None을 돌려준다."""
     lines: list[bytes] = []
@@ -184,7 +208,7 @@ def finalize_part(part: Path) -> Path | None:
         try:
             json.loads(line)
         except ValueError:
-            continue                    # 쓰다가 꺼져 잘린 마지막 줄
+            continue  # 쓰다가 꺼져 잘린 마지막 줄
         lines.append(line)
     if not lines:
         part.unlink()
@@ -210,23 +234,32 @@ def finalize_orphans(out_root: Path) -> list[Path]:
 
 # ───────────────────────── 수집 ─────────────────────────
 
+
 @dataclass
 class WindowResult:
-    path: Path | None = None            # 만든 파일(한 줄도 못 받았으면 None)
-    calls: int = 0                      # 시도한 호출
-    saved: int = 0                      # 받아서 남긴 호출
+    path: Path | None = None  # 만든 파일(한 줄도 못 받았으면 None)
+    calls: int = 0  # 시도한 호출
+    saved: int = 0  # 받아서 남긴 호출
     errors: int = 0
-    stop_reason: str = "duration"       # duration · max_calls · quota · rate_limited · errors
+    stop_reason: str = "duration"  # duration · max_calls · quota · rate_limited · errors
     calls_today: int = 0
     last_remaining: int | None = None
     recovered: list[Path] = field(default_factory=list)
-    messages: list[str] = field(default_factory=list)   # 오류 문구(키는 지워져 있다)
+    messages: list[str] = field(default_factory=list)  # 오류 문구(키는 지워져 있다)
 
 
-def collect_window(*, fetch: Callable[[], FetchResult], out_root: Path, quota: DailyQuota,
-                   duration_s: float, interval_s: float, max_calls: int | None = None,
-                   max_consecutive_errors: int = 10, clock: Callable[[], float] = time.time,
-                   sleep: Callable[[float], None] = time.sleep) -> WindowResult:
+def collect_window(
+    *,
+    fetch: Callable[[], FetchResult],
+    out_root: Path,
+    quota: DailyQuota,
+    duration_s: float,
+    interval_s: float,
+    max_calls: int | None = None,
+    max_consecutive_errors: int = 10,
+    clock: Callable[[], float] = time.time,
+    sleep: Callable[[float], None] = time.sleep,
+) -> WindowResult:
     """`duration_s` 동안 `interval_s` 간격으로 불러 파일 하나로 남긴다."""
     if interval_s <= 0 or duration_s <= 0:
         raise ValueError("간격과 길이는 0보다 커야 합니다")
@@ -271,7 +304,7 @@ def collect_window(*, fetch: Callable[[], FetchResult], out_root: Path, quota: D
                     quota.mark_exhausted()
                     result.stop_reason = "rate_limited"
                     break
-                except Exception as exc:                     # fetch가 이미 키를 지운 문구로 바꿔 던진다
+                except Exception as exc:  # fetch가 이미 키를 지운 문구로 바꿔 던진다
                     result.errors += 1
                     consecutive_errors += 1
                     if len(result.messages) < 20:

@@ -8,3 +8,14 @@ requires-python = ">=3.12"
 testpaths = ["tests"]
 pythonpath = ["."]
 markers = ["db: PostgreSQL이 떠 있어야 도는 통합 검사"]
+
+# 파이썬 검사 · 정리(make lint · make fmt, CI의 lint 작업, pre-commit). 판은 .pre-commit-config.yaml · CI와 같게 둔다.
+[tool.ruff]
+# 한글은 두 칸 너비로 센다. 설명 글이 한글이라 120으로 두면 주석 줄 대부분이 걸려서 140으로 둔다.
+line-length = 140
+target-version = "py312"
+extend-exclude = ["airflow/logs"]
+
+[tool.ruff.lint]
+# 오류(E · W · F), import 순서(I), 흔한 버그 꼴(B), 새 문법으로 바꿀 것(UP)
+select = ["E", "W", "F", "I", "B", "UP"]

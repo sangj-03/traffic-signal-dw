@@ -10,9 +10,9 @@ rounds as (
 
     select
         train_run_id,
-        count(*)                                                        as n_rounds,
-        round(sum(wall_seconds) / 3600.0, 2)                            as total_hours,
-        min(valid_avg_waiting_time_s)                                   as best_valid_waiting_time_s,
+        count(*) as n_rounds,
+        round(sum(wall_seconds) / 3600.0, 2) as total_hours,
+        min(valid_avg_waiting_time_s) as best_valid_waiting_time_s,
         -- 검증 대기시간이 가장 낮은 라운드. 평가에는 이 라운드의 가중치를 쓴다.
         (array_agg(round_no order by valid_avg_waiting_time_s, round_no))[1] as selected_round
     from {{ ref('stg_training__rounds') }}

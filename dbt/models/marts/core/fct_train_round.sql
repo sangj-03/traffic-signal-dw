@@ -8,14 +8,17 @@ with rounds as (
 
 runs as (
 
-    select train_run_id, selected_round from {{ ref('dim_train_run') }}
+    select
+        train_run_id,
+        selected_round
+    from {{ ref('dim_train_run') }}
 
 )
 
 select
     rounds.train_run_id,
     rounds.round_no,
-    rounds.round_no = runs.selected_round                           as is_selected_round,
+    rounds.round_no = runs.selected_round as is_selected_round,
     rounds.epsilon,
     rounds.fit_epochs,
     rounds.fit_val_loss,
@@ -23,14 +26,14 @@ select
     rounds.wall_seconds,
     round(sum(rounds.wall_seconds) over (
         partition by rounds.train_run_id order by rounds.round_no
-    ) / 3600.0, 3)                                                  as elapsed_hours,
+    ) / 3600.0, 3) as elapsed_hours,
     rounds.train_travel_time_s,
     rounds.valid_demand,
     rounds.valid_avg_waiting_time_s,
     -- 지금까지의 검증 최저값. 학습이 나아지다 멈추는 지점을 보는 데 쓴다.
     min(rounds.valid_avg_waiting_time_s) over (
         partition by rounds.train_run_id order by rounds.round_no
-    )                                                               as best_valid_waiting_so_far_s,
+    ) as best_valid_waiting_so_far_s,
     rounds.valid_avg_travel_speed_kmh,
     rounds.valid_travel_time_s,
     rounds.valid_reward,

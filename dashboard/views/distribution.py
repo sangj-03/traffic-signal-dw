@@ -1,4 +1,5 @@
 """대기시간 분포: 평균에 가려지는 꼬리(오래 기다린 차량)를 본다."""
+
 from __future__ import annotations
 
 import streamlit as st

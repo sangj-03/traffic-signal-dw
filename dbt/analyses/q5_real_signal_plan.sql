@@ -4,14 +4,14 @@
 -- 녹색 비율 = 직진 녹색 ÷ 주기.
 
 select
-    to_char(plan.session_start_at at time zone 'Asia/Seoul', 'MM-DD HH24:MI')   as "기록 시작",
-    plan.session_minutes                                                        as "길이(분)",
-    plan.itst_name                                                              as "교차로",
-    plan.n_cycles                                                               as "주기 표본",
-    plan.median_cycle_s                                                         as "주기(초)",
-    plan.median_through_green_s                                                 as "직진 녹색(초)",
-    plan.median_left_green_s                                                    as "좌회전 녹색(초)",
-    round(100 * plan.median_through_green_s / nullif(plan.median_cycle_s, 0))   as "직진 녹색 비율(%)"
+    to_char(plan.session_start_at at time zone 'Asia/Seoul', 'MM-DD HH24:MI') as "기록 시작",
+    plan.session_minutes as "길이(분)",
+    plan.itst_name as "교차로",
+    plan.n_cycles as "주기 표본",
+    plan.median_cycle_s as "주기(초)",
+    plan.median_through_green_s as "직진 녹색(초)",
+    plan.median_left_green_s as "좌회전 녹색(초)",
+    round(100 * plan.median_through_green_s / nullif(plan.median_cycle_s, 0)) as "직진 녹색 비율(%)"
 from {{ ref('mart_signal_plan') }} as plan
 where plan.n_cycles >= 20
 order by plan.median_through_green_s desc

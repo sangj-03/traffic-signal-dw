@@ -12,9 +12,10 @@ select
     distributions.mean_waiting_s
 from {{ ref('fct_eval_run') }} as runs
 left join {{ ref('fct_eval_run_wait_dist') }} as distributions using (eval_run_id)
-where runs.suite = 'team_eval'
-  and (
-      distributions.eval_run_id is null
-      or distributions.n_vehicles <> runs.vehicles_inserted
-      or abs(distributions.mean_waiting_s - runs.avg_waiting_time_s) > 0.01
-  )
+where
+    runs.suite = 'team_eval'
+    and (
+        distributions.eval_run_id is null
+        or distributions.n_vehicles <> runs.vehicles_inserted
+        or abs(distributions.mean_waiting_s - runs.avg_waiting_time_s) > 0.01
+    )

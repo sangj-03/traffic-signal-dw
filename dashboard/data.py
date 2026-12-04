@@ -1,9 +1,10 @@
 """자료 읽기. DB(읽기 전용 계정)에서 바로 읽거나, 내보낸 파일(parquet)에서 읽는다.
 
-    DASHBOARD_SOURCE=db       DB에서 읽는다(.env의 READER_USER / READER_PASSWORD)
-    DASHBOARD_SOURCE=export   dashboard/data/*.parquet에서 읽는다(DB 없이 띄울 때)
-    정하지 않으면 DB 설정이 있을 때 DB, 없으면 내보낸 파일.
+DASHBOARD_SOURCE=db       DB에서 읽는다(.env의 READER_USER / READER_PASSWORD)
+DASHBOARD_SOURCE=export   dashboard/data/*.parquet에서 읽는다(DB 없이 띄울 때)
+정하지 않으면 DB 설정이 있을 때 DB, 없으면 내보낸 파일.
 """
+
 from __future__ import annotations
 
 import json
