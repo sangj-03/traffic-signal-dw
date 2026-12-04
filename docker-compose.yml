@@ -1,0 +1,156 @@
+# 교통 신호 데이터 웨어하우스 — 로컬 실행 구성
+# 실행: docker compose up -d                        PostgreSQL만
+#       docker compose --profile airflow up -d      Airflow까지(정해진 시각의 수집)
+# 설정값은 .env, 예시는 .env.example
+name: signal-dw
+
+# ───────────────────────── Airflow 공통 ─────────────────────────
+# 구성 요소 3개(화면 · 스케줄러 · DAG 읽기)가 같은 이미지와 설정을 쓴다.
+# 실행기는 LocalExecutor: 작업을 스케줄러의 하위 프로세스로 돌린다. 하루 3번 도는 파이프라인 하나라서
+# 작업자를 따로 두는 실행기(Celery · Kubernetes)는 필요 없다.
+x-airflow-common: &airflow-common
+  image: signal-dw-airflow:3.4.0
+  build:
+    context: .
+    dockerfile: airflow/Dockerfile
+  profiles: ["airflow"]
+  # 호스트 사용자 권한으로 실행한다. 수집 파일과 기록이 호스트에서 내 파일로 남는다.
+  user: "${AIRFLOW_UID:-1000}:0"
+  environment: &airflow-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    # 동시에 도는 작업 수. 기본값 32는 시작할 때 작업자 32개를 한꺼번에 띄운다.
+    AIRFLOW__CORE__PARALLELISM: "2"
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    AIRFLOW__CORE__DEFAULT_TIMEZONE: Asia/Seoul
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:-}
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    # 화면 로그인: 사용자 하나. 비밀번호는 처음 뜰 때 만들어져 airflow/auth/에 저장된다.
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: "admin:admin"
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/auth/passwords.json
+    # 메타데이터는 같은 PostgreSQL 서버의 다른 DB에 둔다(웨어하우스 표와 섞이지 않고, 계정도 다르다).
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://${AIRFLOW_DB_USER:-airflow}:${AIRFLOW_DB_PASSWORD:-}@postgres:5432/${AIRFLOW_DB_NAME:-airflow}
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:-}
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    TZ: Asia/Seoul
+  volumes:
+    - ./airflow/dags:/opt/airflow/dags:ro
+    - ./airflow/logs:/opt/airflow/logs
+  depends_on:
+    postgres:
+      condition: service_healthy
+    airflow-init:
+      condition: service_completed_successfully
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:17
+    container_name: signal-dw-postgres
+    # 호스트 사용자 권한으로 실행한다. pgdata 폴더를 sudo 없이 백업·정리할 수 있다.
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      TZ: Asia/Seoul
+      PGTZ: Asia/Seoul
+    ports:
+      # 이 컴퓨터 안에서만 접속한다(외부 공개 안 함).
+      - "127.0.0.1:${POSTGRES_PORT:-55432}:5432"
+    volumes:
+      - ./pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # 서버가 꺼졌다 켜져도 다시 뜬다.
+    restart: unless-stopped
+
+  # ───────────────────────── Airflow ─────────────────────────
+  # 메타데이터 표를 만들거나 판을 올리고 끝난다. 그 전에 `make roles`로 airflow DB가 있어야 한다.
+  airflow-init:
+    <<: *airflow-common
+    command: version
+    environment:
+      <<: *airflow-env
+      _AIRFLOW_DB_MIGRATE: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  # 화면과 API. 이 컴퓨터 안에서만 연다(밖에서 보려면 SSH 터널).
+  airflow-apiserver:
+    <<: *airflow-common
+    container_name: signal-dw-airflow-apiserver
+    command: api-server
+    ports:
+      - "127.0.0.1:${AIRFLOW_PORT:-58080}:8080"
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags:ro
+      - ./airflow/logs:/opt/airflow/logs
+      - ./airflow/auth:/opt/airflow/auth
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/monitor/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  # DAG 파일을 읽어 메타데이터에 올린다.
+  airflow-dag-processor:
+    <<: *airflow-common
+    container_name: signal-dw-airflow-dag-processor
+    command: dag-processor
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", 'airflow jobs check --job-type DagProcessorJob --hostname "$${HOSTNAME}"']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  # 스케줄러. 작업도 여기서 돈다. 그래서 작업에 필요한 것(코드 · 수집 폴더 · 원본 · API 키)은 이 컨테이너에만 붙인다.
+  airflow-scheduler:
+    <<: *airflow-common
+    container_name: signal-dw-airflow-scheduler
+    command: scheduler
+    environment:
+      <<: *airflow-env
+      # 작업이 웨어하우스에 붙을 때 쓰는 값(같은 네트워크 안이라 서비스 이름과 원래 포트를 쓴다)
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      SOURCE_ROOT: /opt/source
+      LAKE_ROOT: /opt/dw/lake
+      TDATA_KEY_FILE: /run/secrets/tdata_key
+      TDATA_MAX_CALLS_PER_DAY: ${TDATA_MAX_CALLS_PER_DAY:-950}
+      # dbt 프로젝트는 읽기 전용으로 붙이므로 산출물과 기록은 다른 곳에 쓴다
+      DBT_PROFILES_DIR: /opt/dw/dbt
+      DBT_TARGET_PATH: /opt/airflow/logs/dbt/target
+      DBT_LOG_PATH: /opt/airflow/logs/dbt
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags:ro
+      - ./airflow/logs:/opt/airflow/logs
+      - ./ingest:/opt/dw/ingest:ro
+      - ./predict:/opt/dw/predict:ro
+      - ./sql:/opt/dw/sql:ro
+      - ./dbt:/opt/dw/dbt:ro
+      - ./lake:/opt/dw/lake
+      # 실험 원본은 읽기만 한다
+      - ${SOURCE_ROOT}:/opt/source:ro
+      # API 키는 파일로, 읽기 전용으로 붙인다(환경 변수나 이미지에 넣지 않는다)
+      - ${TDATA_KEY_FILE:-~/.tdata_key}:/run/secrets/tdata_key:ro
+    mem_limit: 3g
+    healthcheck:
+      test: ["CMD-SHELL", 'airflow jobs check --job-type SchedulerJob --hostname "$${HOSTNAME}"']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s

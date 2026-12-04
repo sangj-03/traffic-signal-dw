@@ -1,0 +1,17 @@
+eval_set_key,map_key,demand_kind,mp_interval_s,note
+run_team/eval/6x6,6x6,random,20,무작위 교통량 10세트
+run_team/eval/12x12,12x12,random,20,무작위 교통량 10세트
+run_team/eval/hz4x4,hz4x4,real,20,공개 데이터셋 교통량
+run_team/eval/jinan3x4,jinan3x4,real,20,공개 데이터셋 교통량
+run_team/eval/ny16x3,ny16x3,real,20,공개 데이터셋 교통량
+run_team/eval/ny28x7,ny28x7,real,20,공개 데이터셋 교통량
+run_team/eval/realmap_fix,realmap_fix,team,20,팀이 만든 교통량 3600대
+run_team/eval/realmap_fix_program,realmap_fix,team,,팀이 관측한 실제 신호 프로그램
+run_team/eval_mp/6x6_mp5,6x6,random,5,MaxPressure 결정 간격 비교
+run_team/eval_mp/6x6_mp10,6x6,random,10,MaxPressure 결정 간격 비교
+run_team/eval_mp/6x6_mp15,6x6,random,15,MaxPressure 결정 간격 비교
+run_team/eval_mp/12x12_mp5,12x12,random,5,MaxPressure 결정 간격 비교
+run_team/eval_mp/12x12_mp10,12x12,random,10,MaxPressure 결정 간격 비교
+run_team/eval_mp/12x12_mp15,12x12,random,15,MaxPressure 결정 간격 비교
+run_ny/eval/ny28x7_random,ny28x7,random,20,뉴욕 무작위 교통량 10세트
+run_ny/eval/ny28x7_real,ny28x7,real,20,공개 데이터셋 교통량

@@ -1,0 +1,181 @@
+version: 2
+
+# 마트 층 · 강남 진단: 실제 도로망에서 대기시간이 길어진 원인을 찾으려고 남긴 교차로 단위 기록.
+
+models:
+  - name: fct_gangnam_signal_halts
+    description: 진단 실행 1회 × 1분 스냅샷 × 신호 교차로 1곳의 정지 차량 수.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [eval_run_id, snapshot_no, intersection_id]
+    columns:
+      - name: eval_run_id
+        description: 실행(fct_eval_run의 키).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('fct_eval_run')
+                field: eval_run_id
+      - name: intersection_id
+        description: 교차로(dim_intersection의 키).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_intersection')
+                field: intersection_id
+      - name: snapshot_no
+        description: 스냅샷 순번(1부터).
+      - name: sim_time_s
+        description: 스냅샷을 찍은 시뮬레이션 시각(초). MaxPressure는 1초부터, 학습 모델은 6초부터 60초 간격이다.
+        data_tests:
+          - in_range:
+              arguments:
+                min_value: 1
+                max_value: 3601
+      - name: halted_vehicles
+        description: 그 교차로의 진입 차로에 멈춰 있던 차량 수.
+
+  - name: fct_gangnam_network_halts
+    description: 진단 실행 1회 × 1분 스냅샷의 맵 전체 정지 차량 수. 유턴 차로에 멈춘 차량 수를 함께 둔다.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [eval_run_id, snapshot_no]
+    columns:
+      - name: eval_run_id
+        description: 실행(fct_eval_run의 키).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('fct_eval_run')
+                field: eval_run_id
+      - name: snapshot_no
+        description: 스냅샷 순번(1부터).
+      - name: sim_time_s
+        description: 스냅샷을 찍은 시뮬레이션 시각(초).
+      - name: halted_vehicles
+        description: 신호 교차로 16곳의 진입 차로에 멈춰 있던 차량 수의 합.
+      - name: max_halted_at_one_signal
+        description: 그중 가장 많이 멈춘 교차로의 값.
+      - name: halted_on_uturn_lanes
+        description: 유턴 연결이 있는 차로에 멈춰 있던 차량 수.
+
+  - name: fct_gangnam_signal_summary
+    description: 진단 실행 1회 × 신호 교차로 1곳의 요약(정지 차량 평균·최대, 한 신호를 가장 오래 유지한 시간).
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [eval_run_id, intersection_id]
+    columns:
+      - name: eval_run_id
+        description: 실행(fct_eval_run의 키).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('fct_eval_run')
+                field: eval_run_id
+      - name: intersection_id
+        description: 교차로(dim_intersection의 키).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_intersection')
+                field: intersection_id
+      - name: n_phases
+        description: 이 교차로에서 고를 수 있는 신호 수.
+      - name: phase_names
+        description: 신호 이름을 번호 순서로 이은 것.
+      - name: longest_hold_s
+        description: 학습 모델이 한 신호를 가장 오래 유지한 시간(초). MaxPressure 실행은 빈 값.
+      - name: n_snapshots
+        description: 스냅샷 수.
+      - name: mean_halted_vehicles
+        description: 스냅샷 평균 정지 차량 수.
+      - name: max_halted_vehicles
+        description: 스냅샷 최대 정지 차량 수.
+      - name: mean_halted_last_10min
+        description: 마지막 10분의 평균 정지 차량 수. 전체 평균보다 크면 끝까지 쌓이고 있었다는 뜻이다.
+
+  - name: fct_gangnam_phase_usage
+    description: 진단 실행 1회 × 신호 교차로 1곳 × 신호 번호 1개의 사용 비중. 학습 모델 실행에만 있다.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [eval_run_id, intersection_id, phase_no]
+    columns:
+      - name: eval_run_id
+        description: 실행(fct_eval_run의 키).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('fct_eval_run')
+                field: eval_run_id
+      - name: intersection_id
+        description: 교차로(dim_intersection의 키).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_intersection')
+                field: intersection_id
+      - name: phase_no
+        description: 신호 번호(0부터).
+      - name: phase_name
+        description: 신호 이름(WE-through 꼴).
+      - name: time_share
+        description: 한 시간 가운데 이 신호가 켜져 있던 비율.
+        data_tests:
+          - in_range:
+              arguments:
+                min_value: 0
+                max_value: 1
+
+  - name: fct_gangnam_phase_run
+    description: >
+      학습 모델이 같은 신호를 이어서 켠 구간 1개. 5초마다 고른 신호 번호 기록에서
+      같은 번호가 이어지는 묶음을 구간으로 만든다(신호 기록을 남긴 실행만).
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [eval_run_id, intersection_id, run_no]
+    columns:
+      - name: eval_run_id
+        description: 실행(fct_eval_run의 키).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('fct_eval_run')
+                field: eval_run_id
+      - name: intersection_id
+        description: 교차로(dim_intersection의 키).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_intersection')
+                field: intersection_id
+      - name: run_no
+        description: 그 교차로 안에서 구간의 순번.
+      - name: phase_no
+        description: 켠 신호 번호.
+      - name: start_s
+        description: 구간이 시작한 결정 시각(초).
+      - name: end_s
+        description: 구간이 끝난 시각(초) = 마지막 결정 시각 + 5.
+      - name: hold_s
+        description: 유지한 시간(초). 신호를 바꾼 직후의 황색 시간도 들어 있다.
+        data_tests:
+          - in_range:
+              arguments:
+                min_value: 5
+                max_value: 3600
+      - name: return_s
+        description: 같은 신호가 다시 켜질 때까지 걸린 시간(초) = 이번 시작 − 같은 신호의 직전 시작.

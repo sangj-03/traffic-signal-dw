@@ -1,0 +1,418 @@
+version: 2
+
+# 마트 층 · 핵심: 시뮬레이션 실행과 학습 기록. 차원(dim_) 4개와 사실 표(fct_) 4개.
+
+models:
+  # ───────── 차원 ─────────
+  - name: dim_map
+    description: 맵 1개. 이름·종류·격자 크기(참조 표)와 신호·도로·차로 수(도로망 파일)를 합친다.
+    columns:
+      - name: map_key
+        description: 맵 이름(기본 키).
+        data_tests: [unique, not_null]
+      - name: map_label
+        description: 화면에 쓰는 이름.
+      - name: map_kind
+        description: synthetic_grid(합성 격자) · public_grid(공개 데이터셋) · real_network(실제 도로망).
+      - name: grid_rows
+        description: 격자의 줄 수.
+      - name: grid_cols
+        description: 격자의 칸 수.
+      - name: n_signals
+        description: 신호 교차로 수(도로망 파일에서 센 값).
+        data_tests: [not_null]
+      - name: n_signals_with_full_twohop
+        description: 두 칸 떨어진 이웃이 네 방향 모두 맵 안에 있는 교차로 수. 2-hop 모델이 정보를 온전히 받는 교차로가 몇 곳인지 본다.
+      - name: n_edges
+        description: 도로 수(교차로 안쪽 연결은 뺀다).
+      - name: n_lanes
+        description: 차로 수.
+      - name: lane_length_km
+        description: 차로 길이의 합(km).
+      - name: note
+        description: 비고.
+
+  - name: dim_controller
+    description: >
+      신호 제어 방식 1개 = (계열, 학습한 맵, 결정 간격).
+      학습 시드와 고른 라운드는 실행마다 달라서 사실 표(fct_eval_run)에 둔다.
+    columns:
+      - name: controller_id
+        description: 기본 키. (계열, 학습한 맵, 결정 간격)을 묶어 만든다.
+        data_tests: [unique, not_null]
+      - name: family
+        description: fixed_time · observed_program · max_pressure · colight · twohop_colight.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [fixed_time, observed_program, max_pressure, colight, twohop_colight]
+      - name: family_label
+        description: 계열의 화면용 이름.
+        data_tests: [not_null]
+      - name: is_learned
+        description: 강화학습 모델이면 true.
+      - name: trained_on_map
+        description: 학습 모델이 학습한 맵. 규칙 기반 방식은 빈 값.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_map')
+                field: map_key
+      - name: decision_interval_s
+        description: 신호를 다시 고르는 간격(초). 고정 주기와 관측 프로그램은 빈 값.
+      - name: controller_label
+        description: 화면용 이름(예 "CoLight (뉴욕 28×7 학습)").
+        data_tests: [unique, not_null]
+
+  - name: dim_demand_set
+    description: >
+      교통량 세트 1개 = (맵, 종류, 이름). 같은 세트를 쓴 실행끼리 짝지어 비교하는 기준이다.
+    columns:
+      - name: demand_set_id
+        description: 기본 키.
+        data_tests: [unique, not_null]
+      - name: map_key
+        description: 맵(dim_map의 키).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_map')
+                field: map_key
+      - name: demand_kind
+        description: random(무작위 생성) · real(공개 데이터셋) · team(팀 작성).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [random, real, team]
+      - name: demand_kind_label
+        description: 종류의 화면용 이름.
+      - name: demand_name
+        description: 세트 이름(seed_0001 꼴).
+      - name: demand_vehicles
+        description: 한 시간 동안 맵에 넣으려는 차량 수(들어온 차량 + 못 들어온 차량).
+        data_tests: [not_null]
+
+  - name: dim_train_run
+    description: 학습 실행 1회. 설정과, 라운드 기록에서 뽑은 요약(걸린 시간, 평가에 쓴 라운드).
+    columns:
+      - name: train_run_id
+        description: 기본 키.
+        data_tests: [unique, not_null]
+      - name: train_run_key
+        description: 학습 폴더의 상대 경로.
+      - name: family
+        description: colight · twohop_colight.
+      - name: model_key
+        description: 팀 코드의 모델 이름.
+      - name: trained_on_map
+        description: 학습한 맵(dim_map의 키).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_map')
+                field: map_key
+      - name: train_seed
+        description: 학습 시드.
+      - name: started_at
+        description: 학습을 시작한 시각.
+      - name: planned_rounds
+        description: 계획한 라운드 수.
+      - name: n_rounds
+        description: 기록에 남은 라운드 수.
+      - name: total_hours
+        description: 라운드 기록의 걸린 시간 합(시간).
+      - name: selected_round
+        description: 검증 대기시간이 가장 낮은 라운드. 평가에는 이 라운드의 가중치를 쓴다.
+        data_tests: [not_null]
+      - name: best_valid_waiting_time_s
+        description: 그 라운드의 검증 평균 대기시간(초).
+      - name: generators_per_round
+        description: 라운드마다 돌린 시뮬레이션 수.
+      - name: episode_length_s
+        description: 시뮬레이션 한 번의 길이(초).
+      - name: decision_interval_s
+        description: 결정 간격(초).
+      - name: yellow_time_s
+        description: 황색 시간(초).
+      - name: n_agents
+        description: 신호 교차로 수.
+      - name: n_actions
+        description: 고를 수 있는 신호 수.
+      - name: feature_dim
+        description: 교차로 하나의 입력 크기.
+      - name: n_attention_heads
+        description: 어텐션 헤드 수.
+      - name: weights_dir
+        description: 가중치 폴더의 상대 경로.
+
+  - name: dim_intersection
+    description: >
+      신호 교차로 1곳(맵별). 시뮬레이션의 신호 이름(tl_id)과 실제 교차로 번호(itst_id)를 잇는다.
+      실제 교차로 정보는 강남 맵에만 있다.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [map_key, tl_id]
+    columns:
+      - name: intersection_id
+        description: 기본 키. (맵, 신호 이름)을 묶어 만든다.
+        data_tests: [unique, not_null]
+      - name: map_key
+        description: 맵(dim_map의 키).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_map')
+                field: map_key
+      - name: tl_id
+        description: 도로망 파일의 신호 이름.
+      - name: n_approaches
+        description: 신호가 제어하는 진입 도로 수.
+      - name: n_incoming_lanes
+        description: 진입 차로 수.
+      - name: n_controlled_links
+        description: 신호가 제어하는 연결(차로 → 차로) 수.
+      - name: itst_id
+        description: 실시간 신호 API의 교차로 번호(강남 맵만).
+      - name: itst_name
+        description: 교차로 이름(강남 맵만).
+      - name: match_dist_m
+        description: 맵의 교차로와 API 교차로 좌표 사이 거리(m).
+      - name: latitude
+        description: 위도.
+      - name: longitude
+        description: 경도.
+      - name: speed_limit_max_kmh
+        description: 진입로 제한속도 중 가장 높은 값(km/h).
+      - name: speed_limit_min_kmh
+        description: 진입로 제한속도 중 가장 낮은 값(km/h).
+      - name: lane_width_m
+        description: 차로 폭(m).
+
+  # ───────── 사실 표 ─────────
+  - name: fct_eval_run
+    description: >
+      시뮬레이션 실행 1회. 결과(대기시간, 속도, 도착)와 그 결과가 나온 조건(맵, 교통량 세트, 제어 방식, 유턴 규칙, 시드)이
+      같은 줄에 있다. 격자·공개 맵 평가와 강남 진단 실행을 함께 담는다.
+    columns:
+      - name: eval_run_id
+        description: 기본 키.
+        data_tests: [unique, not_null]
+      - name: suite
+        description: team_eval(격자·공개 맵 평가) · gangnam_diag(강남 진단).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [team_eval, gangnam_diag]
+      - name: run_purpose
+        description: evaluation(평가) · diagnostic(원인 진단) · phase_dump(신호 기록용) · sanity_check(코드 확인용). 비교에는 앞의 둘만 쓴다.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [evaluation, diagnostic, phase_dump, sanity_check]
+      - name: eval_set_key
+        description: 평가 폴더. 강남 진단은 gangnam_diag.
+      - name: source_method_key
+        description: 원본에 적힌 방법 이름. 원본 요약과 대조할 때 쓴다.
+      - name: map_key
+        description: 맵(dim_map의 키).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_map')
+                field: map_key
+      - name: demand_set_id
+        description: 교통량 세트(dim_demand_set의 키).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_demand_set')
+                field: demand_set_id
+      - name: controller_id
+        description: 제어 방식(dim_controller의 키).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_controller')
+                field: controller_id
+      - name: train_seed
+        description: 학습 모델이면 그 모델의 학습 시드.
+      - name: train_round
+        description: 평가에 쓴 가중치의 라운드.
+      - name: checkpoint_path
+        description: 가중치 파일의 상대 경로.
+      - name: offset_seed
+        description: 고정 주기에서 교차로별 시작 어긋남을 뽑은 시드.
+      - name: sumo_seed
+        description: 시뮬레이터 시드(강남 진단에서만 바꿔 가며 돌렸다).
+      - name: uturn_rule
+        description: >
+          강남 맵에서 유턴 연결을 다루는 규칙. env(팀 환경 그대로, 항상 적색) · left(좌회전 신호 때) ·
+          always(항상 진행) · follow(같은 진입로 직진을 따라감) · as_programmed(관측 프로그램에 적힌 대로).
+          유턴 연결이 없는 맵은 빈 값.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [env, left, always, follow, as_programmed]
+      - name: keeps_empty_phase_slots
+        description: 진단용. 맵에 없는 신호 자리를 비워 둔 채로 돌렸으면 true.
+      - name: input_clip
+        description: 진단용. 모델 입력에 건 상한. 안 걸었으면 빈 값.
+      - name: drops_twohop_neighbors
+        description: 진단용. 2-hop 이웃 정보를 빼고 돌렸으면 true.
+      - name: is_unmodified
+        description: 위 세 가지 진단용 변경이 하나도 없으면 true. 방식 비교에는 true인 실행만 쓴다.
+        data_tests: [not_null]
+      - name: avg_waiting_time_s
+        description: 맵에 들어온 차량의 평균 대기시간(초). 못 들어온 차량은 세지 않으므로 not_inserted_share와 함께 읽는다.
+        data_tests:
+          - not_null
+          - in_range:
+              arguments:
+                min_value: 0
+      - name: avg_travel_speed_kmh
+        description: 평균 주행 속도(km/h).
+      - name: avg_travel_time_s
+        description: 평균 통행 시간(초). 강남 진단에는 없다.
+      - name: vehicles_inserted
+        description: 맵에 들어온 차량 수.
+      - name: vehicles_finished
+        description: 목적지에 도착한 차량 수.
+      - name: vehicles_not_inserted
+        description: 진입로가 막혀 한 시간 안에 못 들어온 차량 수.
+      - name: demand_vehicles
+        description: 들어온 차량 + 못 들어온 차량.
+      - name: finished_share
+        description: 도착한 차량 ÷ 전체 차량.
+        data_tests:
+          - in_range:
+              arguments:
+                min_value: 0
+                max_value: 1
+      - name: not_inserted_share
+        description: 못 들어온 차량 ÷ 전체 차량.
+        data_tests:
+          - in_range:
+              arguments:
+                min_value: 0
+                max_value: 1
+
+  - name: fct_vehicle_wait
+    description: >
+      실행 1회 × 차량 1대의 대기시간(초). 격자·공개 맵 평가 실행에만 있다.
+      vehicle_no는 원본 배열 안의 순번이고 차량 식별자가 아니다.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [eval_run_id, vehicle_no]
+    columns:
+      - name: eval_run_id
+        description: 실행(fct_eval_run의 키).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('fct_eval_run')
+                field: eval_run_id
+      - name: vehicle_no
+        description: 배열 안의 순번(1부터).
+      - name: waiting_s
+        description: 대기시간(초).
+        data_tests:
+          - not_null
+          - in_range:
+              arguments:
+                min_value: 0
+                max_value: 3600
+
+  - name: fct_eval_run_wait_dist
+    description: 실행 1회의 대기시간 분포. 평균만으로는 안 보이는 꼬리(오래 기다린 차량)를 본다.
+    columns:
+      - name: eval_run_id
+        description: 실행(fct_eval_run의 키).
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('fct_eval_run')
+                field: eval_run_id
+      - name: n_vehicles
+        description: 차량 수.
+      - name: mean_waiting_s
+        description: 평균(초).
+      - name: p50_waiting_s
+        description: 중앙값(초).
+      - name: p90_waiting_s
+        description: 90% 지점(초).
+      - name: p95_waiting_s
+        description: 95% 지점(초).
+      - name: p99_waiting_s
+        description: 99% 지점(초).
+      - name: max_waiting_s
+        description: 가장 오래 기다린 차량(초).
+      - name: share_no_wait
+        description: 한 번도 멈추지 않은 차량 비율.
+      - name: share_over_120s
+        description: 2분 넘게 기다린 차량 비율.
+      - name: share_over_600s
+        description: 10분 넘게 기다린 차량 비율.
+
+  - name: fct_train_round
+    description: 학습 실행 1회 × 라운드 1개. 학습이 어디서 나아지다 멈추는지 본다.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [train_run_id, round_no]
+    columns:
+      - name: train_run_id
+        description: 학습 실행(dim_train_run의 키).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_train_run')
+                field: train_run_id
+      - name: round_no
+        description: 라운드 번호(0부터).
+      - name: is_selected_round
+        description: 평가에 쓴 라운드면 true.
+      - name: epsilon
+        description: 탐색 비율.
+      - name: fit_epochs
+        description: 이 라운드에서 학습한 에폭 수.
+      - name: fit_val_loss
+        description: 학습 손실(검증 몫).
+      - name: replay_memory_size
+        description: 경험 저장소에 쌓인 표본 수.
+      - name: wall_seconds
+        description: 이 라운드에 걸린 시간(초).
+      - name: elapsed_hours
+        description: 이 라운드까지 걸린 시간의 합(시간).
+      - name: train_travel_time_s
+        description: 학습용 시뮬레이션의 평균 통행 시간(초).
+      - name: valid_demand
+        description: 검증에 쓴 교통량 세트.
+      - name: valid_avg_waiting_time_s
+        description: 검증 평균 대기시간(초).
+      - name: best_valid_waiting_so_far_s
+        description: 이 라운드까지의 검증 대기시간 최저값(초).
+      - name: valid_avg_travel_speed_kmh
+        description: 검증 평균 속도(km/h).
+      - name: valid_travel_time_s
+        description: 검증 평균 통행 시간(초).
+      - name: valid_reward
+        description: 검증 보상.
+      - name: valid_vehicles_inserted
+        description: 검증에서 맵에 들어온 차량 수.
+      - name: valid_vehicles_finished
+        description: 검증에서 도착한 차량 수.
+      - name: valid_vehicles_not_inserted
+        description: 검증에서 못 들어온 차량 수.

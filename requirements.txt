@@ -1,0 +1,13 @@
+# 적재 코드
+psycopg[binary]==3.3.9
+numpy==2.5.5
+
+# 변환 · 품질 검사
+dbt-core==1.12.8
+dbt-postgres==1.11.0
+
+# 단위 검사
+pytest==9.2.0
+
+# 공개 전 점검(.gitignore 해석. dbt-core도 같은 라이브러리를 쓴다)
+pathspec==1.0.4

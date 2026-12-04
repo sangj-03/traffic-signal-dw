@@ -1,0 +1,26 @@
+# 이름 붙인 실행 범위.
+#   signal_pipeline   정해진 시각의 수집 뒤에 돌리는 것. 실시간 신호에서 나오는 모델과 그 검사만 다시 만든다.
+#                     평가 · 학습 쪽 모델은 원본이 바뀌지 않으므로 건드리지 않고, 값이 비싼 대조 검사(tag:audit)는 뺀다.
+#                     신호 예측의 마트(tag:forecast)도 뺀다. 그것은 채점(python -m predict score)이 끝난 뒤에 만든다.
+#   forecast          채점 뒤에 돌리는 것. 신호 예측의 마트와 그 검사, ml 스키마의 소스 검사.
+selectors:
+  - name: signal_pipeline
+    description: 실시간 신호 원본에서 나오는 모델과 검사(대조 검사 제외)
+    definition:
+      union:
+        - method: source
+          value: raw.tdata_signal_fetches
+          children: true
+        - exclude:
+            - method: tag
+              value: audit
+            - method: tag
+              value: forecast
+  - name: forecast
+    description: 신호 예측의 마트와 검사(채점 뒤)
+    definition:
+      union:
+        - method: tag
+          value: forecast
+        - method: source
+          value: ml

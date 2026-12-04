@@ -1,0 +1,10 @@
+# 대시보드와 집계 표 내보내기. 파이프라인(requirements.txt)과 다른 가상환경에 둔다(make dashboard-env).
+streamlit==1.68.0
+altair==6.3.0
+pandas==3.1.2
+pyarrow==26.0.1
+psycopg[binary]==3.3.9
+
+# 그림을 파일로 내기(make figures)와 화면 검사(make test-dashboard)
+vl-convert-python==1.9.0.post1
+pytest==9.2.0

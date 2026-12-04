@@ -1,0 +1,80 @@
+# 예시 자료(지어낸 값)로 전 과정을 돌려 본다: 적재 → dbt build(모델 + 검사) → 파이썬 검사 → 대시보드 검사.
+# 원본 실험 폴더와 API 키가 없어도 돈다. 저장소의 비밀 값은 쓰지 않는다.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  demo:
+    name: 예시 자료로 전 과정
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17            # docker-compose.yml과 같은 판
+        env:
+          POSTGRES_USER: dw
+          POSTGRES_PASSWORD: ci-only-not-a-secret   # 이 작업이 끝나면 사라지는 DB의 값이다
+          POSTGRES_DB: signal_dw
+        ports:
+          - 55432:5432                # .env.example의 포트
+        options: >-
+          --health-cmd "pg_isready -U dw -d signal_dw"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+
+      - name: 가상환경 두 개(창고용 .venv, 대시보드용 .venv-dash)
+        run: |
+          uv venv .venv --python 3.12
+          uv pip install --python .venv/bin/python -r requirements.txt
+          make dashboard-env
+
+      # .env를 만들기 전에 돈다. 여기서는 대조할 비밀 값이 없으므로 경로 · 메일 주소 · 파일 종류 · 크기만 본다.
+      - name: 공개 전 점검(계정 이름이 든 경로 · 메일 주소 · 올리면 안 되는 파일)
+        run: make publish-check
+
+      - name: 설정 파일(.env)
+        run: |
+          cp .env.example .env
+          sed -i 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=ci-only-not-a-secret/' .env
+          make init-env
+
+      - name: 예시 자료로 처음부터 끝까지(make demo)
+        run: make demo
+
+      - name: 파이썬 검사(적재 · 수집 · 예시 자료)
+        run: make test-ingest
+
+      - name: 대시보드 검사(예시 자료 DB)
+        run: make demo-test
+
+      - name: dbt 실행 결과 남기기
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: dbt-run-results
+          path: |
+            dbt/target-demo/run_results.json
+            dbt/logs/dbt.log
+          if-no-files-found: ignore
+          retention-days: 7

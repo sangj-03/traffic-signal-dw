@@ -1,0 +1,316 @@
+version: 2
+
+# 마트 층 · 실측 신호: 강남 16개 교차로의 실시간 신호 기록.
+# 몇 초 간격의 "지금 상태" 관측을 → 상태가 이어진 구간 → 녹색 주기로 바꿔 간다.
+
+models:
+  - name: fct_signal_fetch
+    description: >
+      실시간 신호 API 호출 1회. 수집이 끊긴 자리와 지연을 보는 운영용 표다.
+      앞 호출과 30초 넘게 벌어지면 새 기록 구간(session)으로 본다.
+    columns:
+      - name: fetch_id
+        description: 기본 키.
+        data_tests: [unique, not_null]
+      - name: file_id
+        description: 이 호출이 들어 있던 수집 파일(ops.load_file).
+        data_tests: [not_null]
+      - name: fetched_at
+        description: 응답을 받은 시각.
+        data_tests: [not_null]
+      - name: fetched_date
+        description: 받은 날짜(한국 시간).
+      - name: fetched_hour
+        description: 받은 시(한국 시간, 0~23).
+      - name: session_no
+        description: 기록 구간 번호.
+        data_tests: [not_null]
+      - name: is_session_start
+        description: 기록 구간의 첫 호출이면 true.
+      - name: gap_s
+        description: 같은 기록 구간 안에서 앞 호출과의 간격(초). 구간의 첫 호출은 빈 값.
+      - name: n_messages
+        description: 응답에 들어 있던 교차로 메시지 수.
+      - name: n_new_messages
+        description: 그중 같은 수집 안에서 앞에 받지 않은 새 메시지 수.
+      - name: avg_delay_s
+        description: 받은 시각 − 제어기가 보낸 시각의 평균(초).
+      - name: max_delay_s
+        description: 그 최댓값(초).
+
+  - name: dim_signal_session
+    description: >
+      기록 구간(session) 1개 = 끊기지 않고 이어진 수집 한 번. 수집이 제대로 됐는지 보는 값을 함께 둔다.
+    columns:
+      - name: session_no
+        description: 기본 키. 전체 호출을 시간순으로 세어 붙인 번호.
+        data_tests: [unique, not_null]
+      - name: started_at
+        description: 첫 호출 시각.
+        data_tests: [not_null]
+      - name: ended_at
+        description: 마지막 호출 시각.
+      - name: session_date
+        description: 시작한 날짜(한국 시간).
+      - name: start_hour
+        description: 시작한 시(한국 시간, 0~23).
+      - name: session_minutes
+        description: 길이(분).
+      - name: origin
+        description: collector(수집기가 정해진 시각에 받음) · recording(그전에 손으로 남긴 기록).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [collector, recording]
+      - name: n_files
+        description: 이 구간에 걸친 수집 파일 수. 보통 1이다.
+      - name: n_fetches
+        description: 호출 수.
+      - name: fetches_vs_plan_pct
+        description: 수집기가 받기로 한 호출 수(15분 · 3초 간격 = 300회) 대비 받은 비율(%). 손으로 남긴 기록은 빈 값.
+      - name: avg_gap_s
+        description: 호출 간격의 평균(초).
+      - name: max_gap_s
+        description: 호출 간격의 최댓값(초).
+      - name: n_messages
+        description: 받은 교차로 메시지 수.
+      - name: n_new_messages
+        description: 그중 새 메시지 수.
+      - name: repeat_pct
+        description: 같은 메시지를 다시 받은 비율(%). 호출 간격이 신호 갱신 간격(약 2초)보다 짧을수록 커진다.
+      - name: n_incomplete_fetches
+        description: 16개 교차로가 다 오지 않은 호출 수.
+      - name: avg_delay_s
+        description: 받은 시각 − 제어기가 보낸 시각의 평균(초).
+      - name: max_delay_s
+        description: 그 최댓값(초).
+
+  - name: fct_signal_state_obs
+    description: >
+      신호 상태 관측 1건 = 교차로 × 방향 × 동작 × 제어기가 보낸 시각. 같은 메시지를 두 번 받은 것은 뺀다.
+      하나뿐인 증분 모델이다. 아직 넣지 않은 수집 파일만 펴서 넣는다(파일 단위, delete+insert).
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [itst_id, direction_code, movement_code, transmitted_at]
+    columns:
+      - name: state_obs_id
+        description: 기본 키.
+        data_tests: [unique, not_null]
+      - name: fetch_id
+        description: 이 관측을 받은 호출(fct_signal_fetch의 키). 기록 구간 번호는 그 표에 있다.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('fct_signal_fetch')
+                field: fetch_id
+      - name: file_id
+        description: 이 관측이 들어 있던 수집 파일(ops.load_file). 증분의 단위다.
+        data_tests: [not_null]
+      - name: itst_id
+        description: 교차로 번호.
+        data_tests: [not_null]
+      - name: direction_code
+        description: 진입 방향(nt 북 · et 동 · st 남 · wt 서 · ne · se · sw · nw).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [nt, et, st, wt, ne, se, sw, nw]
+      - name: movement_code
+        description: 동작(St 직진 · Lt 좌회전 · Pd 보행 · Bc 자전거).
+      - name: transmitted_at
+        description: 제어기가 보낸 시각.
+        data_tests: [not_null]
+      - name: fetched_at
+        description: 받은 시각.
+      - name: signal_state
+        description: green(보호 진행) · permissive(비보호 진행) · yellow(황색) · red(정지).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [green, permissive, yellow, red]
+      - name: status_name
+        description: 원본의 상태 이름.
+      - name: remaining_s
+        description: 지금 상태가 끝날 때까지 남은 시간(초). 모르면 빈 값.
+        data_tests:
+          - in_range:
+              arguments:
+                min_value: 0
+                max_value: 3600
+      - name: is_remaining_unknown
+        description: 원본 값이 36001(모름)이면 true.
+
+  - name: fct_signal_interval
+    description: >
+      한 동작의 신호가 같은 상태로 이어진 구간 1개(예: 동쪽 진입 직진의 녹색 한 번).
+      상태가 바뀐 정확한 시각은 관측 사이에 있어서, 앞 구간이 알려 준 남은 시간(announced)이나
+      두 관측의 가운데(midpoint)로 추정하고 어느 쪽인지 남긴다.
+    columns:
+      - name: signal_interval_id
+        description: 기본 키.
+        data_tests: [unique, not_null]
+      - name: session_no
+        description: 기록 구간 번호.
+      - name: itst_id
+        description: 교차로 번호.
+      - name: direction_code
+        description: 진입 방향.
+      - name: movement_code
+        description: 동작.
+      - name: interval_no
+        description: 그 동작 안에서 구간의 순번.
+      - name: signal_state
+        description: 구간의 상태.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [green, permissive, yellow, red]
+      - name: start_at
+        description: 구간이 시작한 시각(추정). 기록 구간의 첫 구간은 빈 값.
+      - name: end_at
+        description: 구간이 끝난 시각(추정) = 다음 구간의 시작. 마지막 구간은 빈 값.
+      - name: duration_s
+        description: 길이(초).
+      - name: is_complete
+        description: 시작과 끝을 모두 아는 구간이면 true. 길이를 쓰는 분석은 true인 구간만 쓴다.
+        data_tests: [not_null]
+      - name: start_source
+        description: 시작 시각을 추정한 방법. announced(앞 구간의 남은 시간) · midpoint(두 관측의 가운데).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [announced, midpoint]
+      - name: start_window_s
+        description: 앞 구간의 마지막 관측과 이 구간의 첫 관측 사이 시간(초). midpoint 추정의 오차는 최대 이 값의 절반이다.
+      - name: end_source
+        description: 끝 시각을 추정한 방법.
+      - name: end_window_s
+        description: 끝 시각 쪽의 관측 사이 시간(초).
+      - name: first_seen_at
+        description: 이 상태를 처음 관측한 시각.
+      - name: last_seen_at
+        description: 이 상태를 마지막으로 관측한 시각.
+      - name: n_observations
+        description: 구간 안의 관측 수.
+
+  - name: fct_signal_cycle
+    description: >
+      차량 동작(직진 · 좌회전)의 녹색 한 번. 주기 = 이번 녹색 시작 − 같은 동작의 직전 녹색 시작.
+    columns:
+      - name: signal_interval_id
+        description: 그 녹색 구간(fct_signal_interval)의 키.
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('fct_signal_interval')
+                field: signal_interval_id
+      - name: session_no
+        description: 기록 구간 번호.
+      - name: itst_id
+        description: 교차로 번호.
+      - name: direction_code
+        description: 진입 방향.
+      - name: movement_code
+        description: 동작(St · Lt).
+      - name: green_start_at
+        description: 녹색이 시작한 시각.
+      - name: green_start_hour
+        description: 그 시(한국 시간).
+      - name: green_s
+        description: 녹색 길이(초). 끝을 못 본 녹색은 빈 값.
+      - name: cycle_s
+        description: 주기(초). 그 동작의 첫 녹색은 빈 값.
+
+  - name: dim_signal_movement
+    description: >
+      신호 동작 1개 = (교차로, 방향, 동작). 실측 신호에 나온 동작 전부와, 그 동작이 강남 맵의 어느 연결에 해당하는지를 담는다.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [itst_id, direction_code, movement_code]
+    columns:
+      - name: signal_movement_id
+        description: 기본 키.
+        data_tests: [unique, not_null]
+      - name: itst_id
+        description: 교차로 번호.
+      - name: direction_code
+        description: 진입 방향 코드.
+      - name: direction_label
+        description: 방향 이름.
+      - name: movement_code
+        description: 동작 코드.
+      - name: movement_label
+        description: 동작 이름.
+      - name: is_vehicle_movement
+        description: 차량 동작이면 true(보행 · 자전거는 false).
+      - name: is_in_map
+        description: 강남 맵에 짝이 되는 연결이 있으면 true.
+      - name: tl_id
+        description: 맵의 신호 이름.
+      - name: from_edge
+        description: 맵의 진입 도로.
+      - name: approach_from_deg
+        description: 진입 도로가 들어오는 방위각(도).
+      - name: link_indexes
+        description: 이 동작에 해당하는 신호 연결 번호들.
+
+# 증분 모델의 두 갈래(처음 만들 때 · 새 파일을 더할 때)를 작은 입력으로 확인한다.
+unit_tests:
+  - name: obs_full_build_keeps_first_copy_of_a_message
+    model: fct_signal_state_obs
+    description: 처음 만들 때 — 파일 안에서 다시 받은 메시지는 빼고, 두 파일에 걸친 같은 메시지는 먼저 받은 것만 남긴다.
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: source('ops', 'load_file')
+        rows: []
+      - input: ref('stg_tdata__signal_states')
+        rows:
+          - {state_obs_id: a1, fetch_id: f1, file_id: 1, itst_id: 2212, direction_code: et, movement_code: St, transmitted_at: "2026-12-04 08:00:00+09", fetched_at: "2026-12-04 08:00:03+09", is_repeat: false, signal_state: green, status_name: protected-Movement-Allowed, remaining_s: 12.0, is_remaining_unknown: false}
+          - {state_obs_id: a2, fetch_id: f2, file_id: 1, itst_id: 2212, direction_code: et, movement_code: St, transmitted_at: "2026-12-04 08:00:00+09", fetched_at: "2026-12-04 08:00:06+09", is_repeat: true, signal_state: green, status_name: protected-Movement-Allowed, remaining_s: 12.0, is_remaining_unknown: false}
+          - {state_obs_id: b1, fetch_id: f3, file_id: 2, itst_id: 2212, direction_code: et, movement_code: St, transmitted_at: "2026-12-04 08:00:00+09", fetched_at: "2026-12-04 13:00:01+09", is_repeat: false, signal_state: green, status_name: protected-Movement-Allowed, remaining_s: 12.0, is_remaining_unknown: false}
+          - {state_obs_id: b2, fetch_id: f3, file_id: 2, itst_id: 2212, direction_code: et, movement_code: Lt, transmitted_at: "2026-12-04 13:00:00+09", fetched_at: "2026-12-04 13:00:01+09", is_repeat: false, signal_state: red, status_name: stop-And-Remain, remaining_s: null, is_remaining_unknown: true}
+    expect:
+      rows:
+        - {state_obs_id: a1, file_id: 1}
+        - {state_obs_id: b2, file_id: 2}
+
+  - name: obs_incremental_adds_only_new_files_and_unseen_messages
+    model: fct_signal_state_obs
+    description: 새 파일을 더할 때 — 지정된 파일만 읽고, 이미 쌓인 표에 있는 메시지는 다시 넣지 않는다.
+    overrides:
+      macros:
+        is_incremental: true
+        signal_files_to_process: "2"
+    given:
+      - input: source('ops', 'load_file')
+        rows: []
+      - input: ref('stg_tdata__signal_states')
+        rows:
+          # 파일 1은 이미 처리했다. 여기 있어도 읽지 않아야 한다
+          - {state_obs_id: a1, fetch_id: f1, file_id: 1, itst_id: 2212, direction_code: et, movement_code: St, transmitted_at: "2026-12-04 08:00:00+09", fetched_at: "2026-12-04 08:00:03+09", is_repeat: false, signal_state: green, status_name: protected-Movement-Allowed, remaining_s: 12.0, is_remaining_unknown: false}
+          # 파일 2: 제어기가 새 메시지를 안 보내 5시간 전 메시지가 그대로 온 경우 → 이미 있으므로 뺀다
+          - {state_obs_id: b1, fetch_id: f3, file_id: 2, itst_id: 2212, direction_code: et, movement_code: St, transmitted_at: "2026-12-04 08:00:00+09", fetched_at: "2026-12-04 13:00:01+09", is_repeat: false, signal_state: green, status_name: protected-Movement-Allowed, remaining_s: 12.0, is_remaining_unknown: false}
+          # 파일 2: 새 메시지 → 넣는다
+          - {state_obs_id: b2, fetch_id: f3, file_id: 2, itst_id: 2212, direction_code: et, movement_code: Lt, transmitted_at: "2026-12-04 13:00:00+09", fetched_at: "2026-12-04 13:00:01+09", is_repeat: false, signal_state: red, status_name: stop-And-Remain, remaining_s: null, is_remaining_unknown: true}
+          # 파일 2: 같은 파일 안에서 다시 받은 메시지 → 뺀다
+          - {state_obs_id: b3, fetch_id: f4, file_id: 2, itst_id: 2212, direction_code: et, movement_code: Lt, transmitted_at: "2026-12-04 13:00:00+09", fetched_at: "2026-12-04 13:00:04+09", is_repeat: true, signal_state: red, status_name: stop-And-Remain, remaining_s: null, is_remaining_unknown: true}
+      - input: this
+        format: sql
+        rows: |
+          select
+              'a1'::text as state_obs_id, 'f1'::text as fetch_id, 1::bigint as file_id, 2212 as itst_id,
+              'et'::text as direction_code, 'St'::text as movement_code,
+              '2026-12-04 08:00:00+09'::timestamptz as transmitted_at, '2026-12-04 08:00:03+09'::timestamptz as fetched_at,
+              'green'::text as signal_state, 'protected-Movement-Allowed'::text as status_name,
+              12.0::numeric as remaining_s, false as is_remaining_unknown
+    expect:
+      rows:
+        - {state_obs_id: b2, file_id: 2}

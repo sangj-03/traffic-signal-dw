@@ -1,0 +1,21 @@
+version: 2
+
+models:
+  - name: int_eval_runs_unioned
+    description: >
+      두 갈래의 실행 결과(격자·공개 맵 평가, 강남 진단)를 같은 열로 맞춰 합친 것.
+      제어 방식과 교통량 세트 차원, 실행 사실 표가 모두 여기서 갈라져 나간다.
+      실행 조건을 붙이는 규칙(결정 간격, 유턴 규칙)은 이 모델에만 둔다.
+    columns:
+      - name: eval_run_id
+        data_tests: [unique, not_null]
+      - name: suite
+        description: team_eval(격자·공개 맵 평가) · gangnam_diag(강남 진단).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [team_eval, gangnam_diag]
+      - name: family
+        data_tests: [not_null]
+      - name: map_key
+        data_tests: [not_null]

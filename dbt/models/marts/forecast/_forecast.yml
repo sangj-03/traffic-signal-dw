@@ -1,0 +1,118 @@
+version: 2
+
+# 마트 층 · 신호 예측: python -m predict score가 ml 스키마에 남긴 채점을 화면과 분석에 맞게 묶는다.
+# 지금 판(var forecast_model_version)의 채점만 본다. 모델과 채점 방법은 predict/model.py 첫머리.
+
+models:
+  - name: fct_forecast_green
+    description: >
+      채점한 녹색 시작 1번(모델별). 오차 = 실제 녹색 시작 − 가장 가까운 예측(초).
+      예측이 없으면(그 시간대를 전에 본 적이 없으면) 오차가 비어 있다.
+    columns:
+      - name: forecast_green_id
+        description: 기본 키. (채점, 동작, 녹색 시작 시각)을 묶어 만든다.
+        data_tests: [unique, not_null]
+      - name: model_name
+        description: tod_plan(시간대 계획표) · last_plan(비교 기준 — 직전 구간의 계획 그대로).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [tod_plan, last_plan]
+      - name: session_no
+        description: 채점한 기록 구간.
+        data_tests: [not_null]
+      - name: day_type
+        description: weekday(평일) · weekend(토 · 일 · 공휴일).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [weekday, weekend]
+      - name: basis
+        description: >
+          예측에 쓴 것. same_day_type(같은 요일 종류의 같은 시간대) · other_day_type(다른 요일 종류의 같은 시간대) ·
+          latest_session(직전 구간) · none(예측 없음).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [same_day_type, other_day_type, latest_session, none]
+      - name: plan_age_days
+        description: 예측에 쓴 계획을 본 날부터 채점한 날까지의 날 수.
+        data_tests:
+          - in_range:
+              arguments:
+                min_value: 0
+      - name: error_s
+        description: 실제 − 예측(초). 양수면 실제 녹색이 늦게 켜졌다.
+      - name: abs_error_s
+        description: 오차의 크기(초). 주기의 절반을 넘을 수 없다.
+        data_tests:
+          - in_range:
+              arguments:
+                min_value: 0
+                max_value: 150
+
+  - name: mart_forecast_session
+    description: >
+      기록 구간 1개 × 모델 1개의 성적: 범위(예측이 있었던 녹색 시작의 비율), 녹색 시작 오차의 중앙값 · 90번째 백분위수,
+      2초 안에 맞힌 비율, 신호 색 맞힘 비율, 오차 중앙값이 5초를 넘은 교차로 수(신호 계획이 바뀐 곳).
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [session_no, model_name]
+    columns:
+      - name: coverage_pct
+        description: 녹색 시작 가운데 예측이 있었던 비율(%).
+        data_tests:
+          - in_range:
+              arguments:
+                min_value: 0
+                max_value: 100
+      - name: median_abs_error_s
+        description: 녹색 시작 오차의 중앙값(초). 절반은 이보다 작게 틀렸다.
+      - name: p90_abs_error_s
+        description: 녹색 시작 오차의 90번째 백분위수(초). 열에 아홉은 이 안으로 맞혔다.
+      - name: within_2s_pct
+        description: 예측한 녹색 시작 가운데 2초 안으로 맞힌 비율(%).
+        data_tests:
+          - in_range:
+              arguments:
+                min_value: 0
+                max_value: 100
+      - name: state_match_pct
+        description: 예측이 있었던 관측 가운데 신호 색을 맞힌 비율(%).
+        data_tests:
+          - in_range:
+              arguments:
+                min_value: 0
+                max_value: 100
+      - name: n_itst_off
+        description: 오차 중앙값이 5초를 넘은 교차로 수. 맞히던 시간대에서 이 값이 갑자기 늘면 신호 계획이 바뀐 것이다.
+
+  - name: mart_forecast_itst
+    description: 교차로 1곳 × 모델 1개의 성적(지금 판의 채점 전체)과, 마지막으로 채점한 구간의 오차 중앙값.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [model_name, itst_id]
+    columns:
+      - name: itst_name
+        description: 교차로 이름(교차로 위치 API).
+      - name: last_median_abs_error_s
+        description: 마지막으로 채점한 구간에서의 오차 중앙값(초). 전체보다 크게 나쁘면 최근에 신호 계획이 바뀐 것이다.
+
+  - name: mart_signal_hour_coverage
+    description: >
+      요일 종류 × 시(0~23)마다 실시간 신호를 받은 날 수 · 분, 그 시간대의 계획표가 있는 동작 수.
+      수집 시각이 12일 주기로 돌므로 날이 갈수록 빈칸이 채워진다. 한 시간 안에서 1분 넘게 받은 날만 센다.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [day_type, hour]
+    columns:
+      - name: hour
+        description: 시(한국 시간).
+        data_tests:
+          - in_range:
+              arguments:
+                min_value: 0
+                max_value: 23

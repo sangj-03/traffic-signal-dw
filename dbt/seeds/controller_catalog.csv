@@ -1,0 +1,10 @@
+method_key,family,trained_on_map,note
+fixed,fixed_time,,고정 주기
+teamsignal,observed_program,,실제 신호(관측 프로그램)
+maxpressure,max_pressure,,MaxPressure
+colight_valid_best,colight,6x6,CoLight (6×6 학습)
+2_hop_colight_valid_best,twohop_colight,6x6,2-hop CoLight (6×6 학습)
+colight_6x6_trained_valid_best,colight,6x6,CoLight (6×6 학습)
+2_hop_colight_6x6_trained_valid_best,twohop_colight,6x6,2-hop CoLight (6×6 학습)
+colight_ny_trained_valid_best,colight,ny28x7,CoLight (뉴욕 학습)
+2_hop_colight_ny_trained_valid_best,twohop_colight,ny28x7,2-hop CoLight (뉴욕 학습)

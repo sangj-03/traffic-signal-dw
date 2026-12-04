@@ -1,0 +1,327 @@
+"""신호 예측 모델과 채점 — 순수 함수만(DB를 모른다).
+
+두 모델을 같은 방법으로 채점한다.
+
+  tod_plan   시간대 계획표. 차량 동작(교차로 · 진입 방향 · 직진/좌회전)마다, 요일 종류(평일 · 주말)와 시(0~23시)마다
+             그 시간대를 본 가장 최근 날의 주기 · 녹색 시작 위상 · 녹색 시간 · 황색 시간을 기억해 두고,
+             같은 시간대의 신호를 그것으로 맞힌다. 같은 요일 종류의 그 시간대를 본 적이 없으면 다른 요일 종류의 것을 쓰고,
+             그것도 없으면 맞히지 않는다(범위 밖).
+  last_plan  비교 기준. 시간대를 가리지 않고, 그 동작을 본 가장 최근 기록 구간의 계획을 그대로 쓴다.
+             "신호는 하루 종일 같은 계획으로 돈다"고 보는 셈이다.
+
+위상은 한국 시간 자정부터 센 초를 주기로 나눈 나머지다. 시간대마다 정해진 계획으로 도는 신호라면 같은 시각의 위상이
+날마다 같다(2026-12-04 확인: 11/26과 12/4의 13시, 주기가 그대로였던 12곳의 녹색 시작이 중앙값 0.7초 차이).
+주기는 정수 초로 둔다(제어기의 주기가 정수 초다).
+주기는 교차로 단위로 잡는다. 한 교차로의 동작들은 같은 주기로 돌고, 녹색 시작 시각은 몇 초 간격의 관측으로 추정한 값이라
+간격 하나하나에 ±2~3초의 흔들림이 있다. 동작 하나의 간격 몇 개로는 160초가 159초로 잡히기도 해서(12/4 실제 자료) 모아서 센다.
+
+채점은 두 가지다.
+  녹색 시작 오차  실제 녹색이 켜진 시각 − 예측한 녹색 시작 시각(초). 가장 가까운 예측과 비교하므로 −주기/2 ~ +주기/2.
+                 아무렇게나 찍으면 절댓값의 평균이 주기의 1/4(160초 주기면 40초)이다.
+  신호 색 맞힘   관측된 순간마다 예측한 색(녹색 · 황색 · 적색)이 관측과 같았는가.
+"""
+from __future__ import annotations
+
+import math
+from collections import defaultdict
+from collections.abc import Callable, Collection, Iterable
+from dataclasses import dataclass
+from datetime import date, datetime
+
+import numpy as np
+
+MovementKey = tuple[int, str, str]          # (교차로 번호, 진입 방향 코드, 동작 코드 St · Lt)
+
+WEEKDAY, WEEKEND = "weekday", "weekend"
+DAY_TYPES = (WEEKDAY, WEEKEND)
+MODEL_NAMES = ("tod_plan", "last_plan")
+STATES = ("green", "yellow", "red")
+
+MIN_GREENS = 3                      # 한 시간대의 계획을 잡는 데 필요한 녹색 시작 수(그날 그 시간대에서)
+CYCLE_RANGE = (40.0, 300.0)         # 이어진 녹색 시작 간격 가운데 주기로 믿는 범위(녹색을 하나 놓친 간격 등을 거른다)
+YELLOW_RANGE = (0.5, 10.0)
+DEFAULT_YELLOW_S = 3.0
+
+PARAMS = {
+    "bucket": "hour_of_day",
+    "day_types": list(DAY_TYPES),
+    "phase_reference": "local_midnight",
+    "recency": "latest_day_in_bucket",
+    "min_greens": MIN_GREENS,
+    "cycle_range_s": list(CYCLE_RANGE),
+    "cycle_rounding": "integer_seconds",
+    "default_yellow_s": DEFAULT_YELLOW_S,
+}
+
+
+# ───────── 자료 ─────────
+
+@dataclass(frozen=True)
+class GreenStart:
+    """녹색 한 번의 시작. duration_s는 끝까지 본 녹색에만 있다."""
+
+    key: MovementKey
+    session_start: datetime
+    at: float                       # 유닉스 초
+    sod: float                      # 한국 시간 자정부터 초
+    day: date                       # 한국 날짜
+    duration_s: float | None = None
+    start_source: str | None = None  # announced(남은 시간으로 계산) · midpoint(두 관측의 가운데)
+
+
+@dataclass(frozen=True)
+class Yellow:
+    """끝까지 본 황색 한 번."""
+
+    key: MovementKey
+    sod: float
+    day: date
+    duration_s: float
+
+
+@dataclass(frozen=True)
+class StateObservation:
+    """관측 한 번: 그 순간의 신호 색."""
+
+    key: MovementKey
+    sod: float
+    day: date
+    state: str
+
+
+@dataclass(frozen=True)
+class Plan:
+    cycle_s: float
+    phase_s: float                  # [0, cycle_s)
+    green_s: float | None
+    yellow_s: float
+    n_greens: int
+    spread: float                   # 0이면 녹색 시작이 매번 같은 위상, 1에 가까울수록 흩어짐
+    source_day: date
+    source_session_start: datetime
+
+
+@dataclass(frozen=True)
+class GreenScore:
+    green: GreenStart
+    basis: str                      # same_day_type · other_day_type · latest_session · none
+    plan: Plan | None
+    error_s: float | None
+
+
+@dataclass(frozen=True)
+class StateScore:
+    key: MovementKey
+    basis: str
+    n_obs: int
+    n_correct: int
+
+
+# ───────── 기본 계산 ─────────
+
+def day_type(day: date, holidays: Collection[date] = frozenset()) -> str:
+    """토 · 일 · 공휴일은 주말, 나머지는 평일."""
+    return WEEKEND if day.weekday() >= 5 or day in holidays else WEEKDAY
+
+
+def hour_of(sod: float) -> int:
+    return int(sod // 3600) % 24
+
+
+def circular_phase(sods: Iterable[float], cycle_s: float) -> tuple[float, float]:
+    """녹색 시작 시각들의 위상(원형 평균)과 흩어짐(1 − 평균 벡터 길이)."""
+    values = np.asarray(list(sods), dtype=float)
+    angles = 2.0 * np.pi * np.mod(values, cycle_s) / cycle_s
+    mean_cos, mean_sin = float(np.cos(angles).mean()), float(np.sin(angles).mean())
+    phase = (math.atan2(mean_sin, mean_cos) / (2.0 * math.pi) * cycle_s) % cycle_s
+    return wrap_phase(phase, cycle_s), max(0.0, 1.0 - math.hypot(mean_cos, mean_sin))
+
+
+def wrap_phase(phase_s: float, cycle_s: float, digits: int | None = None) -> float:
+    """위상을 [0, 주기)에 넣는다. 반올림하면 주기와 같아질 수 있어(159.9996 → 160.0) 그때는 0으로 둔다."""
+    value = phase_s % cycle_s
+    if digits is not None:
+        value = round(value, digits)
+    return 0.0 if value >= cycle_s else value
+
+
+def cycle_gaps(greens: Iterable[GreenStart]) -> list[tuple[GreenStart, float]]:
+    """같은 기록 구간에서 이어진 녹색 시작의 간격(= 주기 한 번). 간격은 뒤쪽 녹색에 붙인다."""
+    by_run: dict[tuple[MovementKey, datetime], list[GreenStart]] = defaultdict(list)
+    for green in greens:
+        by_run[(green.key, green.session_start)].append(green)
+    gaps: list[tuple[GreenStart, float]] = []
+    for items in by_run.values():
+        items.sort(key=lambda g: g.at)
+        for previous, current in zip(items, items[1:]):
+            gap = current.at - previous.at
+            if CYCLE_RANGE[0] <= gap <= CYCLE_RANGE[1]:
+                gaps.append((current, gap))
+    return gaps
+
+
+def estimate_plan(greens: list[GreenStart], gaps: list[float], yellows: list[float],
+                  fallback_yellow_s: float | None = None) -> Plan | None:
+    """동작 하나의 녹색 시작 몇 개와, 그 교차로의 녹색 시작 간격들로 계획 하나를 잡는다. 자료가 모자라면 None."""
+    if len(greens) < MIN_GREENS or not gaps:
+        return None
+    cycle = float(round(float(np.median(gaps))))
+    if cycle <= 0:
+        return None
+    phase, spread = circular_phase((g.sod for g in greens), cycle)
+    durations = [g.duration_s for g in greens if g.duration_s is not None and 0 < g.duration_s < cycle]
+    usable_yellows = [y for y in yellows if YELLOW_RANGE[0] <= y <= YELLOW_RANGE[1]]
+    if usable_yellows:
+        yellow = float(np.median(usable_yellows))
+    else:
+        yellow = fallback_yellow_s if fallback_yellow_s is not None else DEFAULT_YELLOW_S
+    latest = max(greens, key=lambda g: g.at)
+    return Plan(
+        cycle_s=cycle,
+        phase_s=phase,
+        green_s=float(np.median(durations)) if durations else None,
+        yellow_s=yellow,
+        n_greens=len(greens),
+        spread=spread,
+        source_day=latest.day,
+        source_session_start=latest.session_start,
+    )
+
+
+def _yellow_fallbacks(yellows: Iterable[Yellow]) -> dict[MovementKey, float]:
+    by_key: dict[MovementKey, list[float]] = defaultdict(list)
+    for yellow in yellows:
+        if YELLOW_RANGE[0] <= yellow.duration_s <= YELLOW_RANGE[1]:
+            by_key[yellow.key].append(yellow.duration_s)
+    return {key: float(np.median(values)) for key, values in by_key.items()}
+
+
+# ───────── 모델 맞추기 ─────────
+
+TodKey = tuple[MovementKey, str, int]       # (동작, 요일 종류, 시)
+
+
+def fit_tod_plans(greens: list[GreenStart], yellows: list[Yellow], holidays: Iterable[date] = ()) -> dict[TodKey, Plan]:
+    """시간대 계획표. 시간대마다 그 시간대를 본 가장 최근 날의 자료만 쓴다(계획이 바뀌면 바로 따라간다)."""
+    holidays = frozenset(holidays)
+
+    def bucket(key: MovementKey, sod: float, day: date) -> tuple[MovementKey, str, int, date]:
+        return key, day_type(day, holidays), hour_of(sod), day
+
+    greens_by: dict[tuple, list[GreenStart]] = defaultdict(list)
+    for green in greens:
+        greens_by[bucket(green.key, green.sod, green.day)].append(green)
+    gaps_by: dict[tuple, list[float]] = defaultdict(list)          # 교차로 단위: (교차로, 요일 종류, 시, 날)
+    for green, gap in cycle_gaps(greens):
+        key, kind, hour, day = bucket(green.key, green.sod, green.day)
+        gaps_by[(key[0], kind, hour, day)].append(gap)
+    yellows_by: dict[tuple, list[float]] = defaultdict(list)
+    for yellow in yellows:
+        yellows_by[bucket(yellow.key, yellow.sod, yellow.day)].append(yellow.duration_s)
+    fallback = _yellow_fallbacks(yellows)
+
+    days_by_slot: dict[TodKey, set[date]] = defaultdict(set)
+    for key, kind, hour, day in greens_by:
+        days_by_slot[(key, kind, hour)].add(day)
+    plans: dict[TodKey, Plan] = {}
+    for slot, days in days_by_slot.items():
+        for day in sorted(days, reverse=True):
+            key, kind, hour = slot
+            plan = estimate_plan(greens_by[slot + (day,)], gaps_by.get((key[0], kind, hour, day), []),
+                                 yellows_by.get(slot + (day,), []), fallback.get(key))
+            if plan is not None:
+                plans[slot] = plan
+                break
+    return plans
+
+
+def fit_last_plans(greens: list[GreenStart], yellows: list[Yellow]) -> dict[MovementKey, Plan]:
+    """비교 기준: 동작마다 그 동작을 본 가장 최근 기록 구간 하나로 잡은 계획."""
+    by_run: dict[tuple[MovementKey, datetime], list[GreenStart]] = defaultdict(list)
+    for green in greens:
+        by_run[(green.key, green.session_start)].append(green)
+    gaps_by: dict[tuple[int, datetime], list[float]] = defaultdict(list)     # 교차로 단위
+    for green, gap in cycle_gaps(greens):
+        gaps_by[(green.key[0], green.session_start)].append(gap)
+    fallback = _yellow_fallbacks(yellows)
+    sessions_by_key: dict[MovementKey, list[datetime]] = defaultdict(list)
+    for key, session_start in by_run:
+        sessions_by_key[key].append(session_start)
+    plans: dict[MovementKey, Plan] = {}
+    for key, starts in sessions_by_key.items():
+        for session_start in sorted(starts, reverse=True):
+            run = by_run[(key, session_start)]
+            # 그 기록 구간의 황색만 쓰려면 구간 경계를 알아야 하므로, 황색은 동작 전체의 중앙값을 쓴다
+            plan = estimate_plan(run, gaps_by.get((key[0], session_start), []), [], fallback.get(key))
+            if plan is not None:
+                plans[key] = plan
+                break
+    return plans
+
+
+# ───────── 예측 · 채점 ─────────
+
+Lookup = Callable[[MovementKey, date, float], tuple[Plan | None, str]]
+
+
+def tod_lookup(plans: dict[TodKey, Plan], holidays: Iterable[date] = ()) -> Lookup:
+    holidays = frozenset(holidays)
+
+    def lookup(key: MovementKey, day: date, sod: float) -> tuple[Plan | None, str]:
+        kind, hour = day_type(day, holidays), hour_of(sod)
+        plan = plans.get((key, kind, hour))
+        if plan is not None:
+            return plan, "same_day_type"
+        other = WEEKEND if kind == WEEKDAY else WEEKDAY
+        plan = plans.get((key, other, hour))
+        if plan is not None:
+            return plan, "other_day_type"
+        return None, "none"
+
+    return lookup
+
+
+def last_lookup(plans: dict[MovementKey, Plan]) -> Lookup:
+    def lookup(key: MovementKey, day: date, sod: float) -> tuple[Plan | None, str]:
+        plan = plans.get(key)
+        return (plan, "latest_session") if plan is not None else (None, "none")
+
+    return lookup
+
+
+def phase_error(sod: float, plan: Plan) -> float:
+    """실제 녹색 시작이 가장 가까운 예측보다 몇 초 늦었나(−주기/2 ~ +주기/2)."""
+    cycle = plan.cycle_s
+    return ((sod - plan.phase_s + cycle / 2.0) % cycle) - cycle / 2.0
+
+
+def predicted_state(sod: float, plan: Plan) -> str | None:
+    """그 순간의 색. 녹색 시간을 모르는 계획이면 None."""
+    if plan.green_s is None:
+        return None
+    position = (sod - plan.phase_s) % plan.cycle_s
+    if position < plan.green_s:
+        return "green"
+    if position < plan.green_s + plan.yellow_s:
+        return "yellow"
+    return "red"
+
+
+def score(lookup: Lookup, greens: list[GreenStart], observations: list[StateObservation]) -> tuple[list[GreenScore], list[StateScore]]:
+    """기록 구간 하나를 채점한다. 예측할 수 없는 것은 basis = none으로 센다(범위 밖)."""
+    green_scores = []
+    for green in greens:
+        plan, basis = lookup(green.key, green.day, green.sod)
+        error = phase_error(green.sod, plan) if plan is not None else None
+        green_scores.append(GreenScore(green=green, basis=basis, plan=plan, error_s=error))
+    counts: dict[tuple[MovementKey, str], list[int]] = defaultdict(lambda: [0, 0])
+    for observation in observations:
+        plan, basis = lookup(observation.key, observation.day, observation.sod)
+        state = predicted_state(observation.sod, plan) if plan is not None else None
+        if state is None:
+            basis = "none"
+        entry = counts[(observation.key, basis)]
+        entry[0] += 1
+        entry[1] += int(state == observation.state)
+    state_scores = [StateScore(key=key, basis=basis, n_obs=n, n_correct=ok) for (key, basis), (n, ok) in sorted(counts.items())]
+    return green_scores, state_scores

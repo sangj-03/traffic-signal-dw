@@ -1,0 +1,100 @@
+version: 2
+
+sources:
+  - name: raw
+    schema: raw
+    description: 받은 그대로 보관하는 층. 적재 코드(ingest)가 채우고, 값은 JSONB로 둔다.
+    tables:
+      - name: team_eval_runs
+        description: 평가 결과표(runs.csv)의 한 줄 = 시뮬레이션 실행 1회.
+      - name: team_eval_summaries
+        description: 평가 코드가 함께 쓴 요약(summary.json). 마트 집계와 대조하는 데 쓴다.
+      - name: team_eval_vehicle_waits
+        description: 실행 1회의 차량별 대기시간 배열.
+      - name: gangnam_diag_runs
+        description: 강남 맵 진단 실행 결과표의 한 줄.
+      - name: gangnam_diag_details
+        description: 강남 맵 진단 실행 1회의 상세(json).
+      - name: train_runs
+        description: 학습 실행 1회의 설정(run.json).
+      - name: train_rounds
+        description: 학습 기록(log.json)의 라운드 1개.
+      - name: tdata_signal_fetches
+        description: 실시간 신호 API 호출 1회(교차로별 메시지 배열).
+        # 최신성: 수집은 하루 세 번(08시 매일 + 12일 주기로 도는 두 번, airflow/dags/collect_times.py)이다.
+        # 가장 긴 빈틈은 12시간 45분(예: 14:15 → 다음 날 03:00)이므로 15시간이 지나면 적어도 한 번을 건너뛴 것(경고),
+        # 39시간이 지나면 하루 넘게 멈춘 것(실패)이다. (12/4 오후까지는 08 · 13 · 18시 고정이었고 가장 긴 빈틈은 약 14시간이었다.)
+        config:
+          loaded_at_field: "to_timestamp(fetch_ms / 1000.0)"
+          freshness:
+            warn_after: {count: 15, period: hour}
+            error_after: {count: 39, period: hour}
+      - name: tdata_crossroads
+        description: 교차로 위치 API의 교차로 1곳.
+      - name: gangnam_tl_links
+        description: 강남 맵 신호의 (진입로, 동작)과 API 칸 이름의 짝.
+      - name: map_stats
+        description: 도로망 파일 하나에서 센 값.
+
+  - name: ops
+    schema: ops
+    description: 적재 이력.
+    tables:
+      - name: load_file
+        description: 적재한 원본 파일 1개(종류, 상대 경로, sha256, 줄 수).
+        columns:
+          - name: file_id
+            data_tests: [unique, not_null]
+      - name: load_batch
+        description: 적재 실행 1회.
+
+  - name: ml
+    schema: ml
+    description: >
+      신호 예측(python -m predict)이 쓰는 표. 기록 구간마다 시간대 계획표 모델(tod_plan)과
+      비교 기준(last_plan)을 채점한 결과와, 지금까지의 자료로 맞춘 계획표를 둔다. 표 정의는 sql/migrations/0002_predict.sql.
+    tables:
+      - name: forecast_run
+        description: 기록 구간 1개를 모델 1개로 채점한 것. 모델은 그 구간이 시작되기 전에 끝난 자료로만 맞춘다.
+        columns:
+          - name: run_id
+            data_tests: [unique, not_null]
+          - name: model_name
+            data_tests:
+              - not_null
+              - accepted_values:
+                  arguments:
+                    values: [tod_plan, last_plan]
+          - name: test_session_start
+            data_tests: [not_null]
+      - name: forecast_green_error
+        description: 채점한 구간의 녹색 시작 1번과 그 오차(실제 − 예측, 초). 예측이 없으면 오차가 비어 있다.
+        data_tests:
+          - unique_combination:
+              arguments:
+                columns: [run_id, itst_id, direction_code, movement_code, green_start_at]
+        columns:
+          - name: run_id
+            data_tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: source('ml', 'forecast_run')
+                    field: run_id
+          - name: basis
+            data_tests:
+              - accepted_values:
+                  arguments:
+                    values: [same_day_type, other_day_type, latest_session, none]
+      - name: forecast_state_score
+        description: 채점한 구간에서 동작 1개의 관측 수와 예측한 색이 맞은 수. basis = none은 색을 예측하지 못한 관측.
+        columns:
+          - name: run_id
+            data_tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: source('ml', 'forecast_run')
+                    field: run_id
+      - name: signal_plan
+        description: 지금까지의 자료로 맞춘 시간대 계획표(예측에 쓰는 표). 판마다 가장 최근 것 하나.

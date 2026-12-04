@@ -1,0 +1,86 @@
+version: 2
+
+seeds:
+  - name: map_catalog
+    description: 맵 목록. 원본에 없고 사람이 정하는 값(이름, 종류, 격자 크기)만 둔다. 센 값은 dim_map이 도로망 파일에서 가져온다.
+    columns:
+      - name: map_key
+        description: 맵 이름. 원본 폴더 이름과 같다.
+        data_tests: [unique, not_null]
+      - name: map_label
+        description: 화면에 쓰는 이름.
+        data_tests: [not_null]
+      - name: map_kind
+        description: synthetic_grid(합성 격자) · public_grid(공개 데이터셋) · real_network(실제 도로망).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [synthetic_grid, public_grid, real_network]
+      - name: grid_rows
+        description: 격자의 줄 수.
+      - name: grid_cols
+        description: 격자의 칸 수.
+
+  - name: eval_set_catalog
+    description: 평가 폴더 1개가 어떤 맵·교통량 종류·MaxPressure 결정 간격으로 돌린 것인지 적은 표.
+    columns:
+      - name: eval_set_key
+        description: 평가 폴더의 상대 경로(run_team/eval/6x6 꼴).
+        data_tests: [unique, not_null]
+      - name: map_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('map_catalog')
+                field: map_key
+      - name: demand_kind
+        description: random(무작위 생성) · real(공개 데이터셋) · team(팀 작성).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [random, real, team]
+      - name: mp_interval_s
+        description: 이 폴더에서 MaxPressure가 결정한 간격(초). MaxPressure가 없는 폴더는 빈 값.
+
+  - name: controller_catalog
+    description: 평가 결과표의 방법 이름(method)을 계열과 학습한 맵으로 풀어 쓴 표.
+    columns:
+      - name: method_key
+        description: 평가 결과표의 method 값.
+        data_tests: [unique, not_null]
+      - name: family
+        description: 제어 방식 계열.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [fixed_time, observed_program, max_pressure, colight, twohop_colight]
+      - name: trained_on_map
+        description: 학습 모델이면 학습한 맵. 규칙 기반 방식은 빈 값.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('map_catalog')
+                field: map_key
+
+  - name: t_critical_95
+    description: 양쪽 95% 신뢰 구간에 쓰는 t 분포 값(자유도 1~30). PostgreSQL에 t 분포 함수가 없어서 표로 둔다.
+    columns:
+      - name: df
+        description: 자유도.
+        data_tests: [unique, not_null]
+      - name: t_975
+        description: t 분포의 97.5% 지점.
+        data_tests: [not_null]
+
+  - name: public_holidays
+    description: >
+      공휴일. 신호 예측이 요일 종류(평일 · 주말)를 가를 때 공휴일을 주말로 센다.
+      실시간 신호를 받기 시작한 2026-11-26 뒤의 공휴일만 둔다. 수집을 더 이어 가면 그 기간의 공휴일을 확인해 더한다.
+    columns:
+      - name: holiday_date
+        description: 날짜.
+        data_tests: [unique, not_null]
+      - name: holiday_name
+        description: 이름.
