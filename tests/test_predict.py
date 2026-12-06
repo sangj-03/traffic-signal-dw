@@ -13,7 +13,10 @@ from ingest.db import connect
 from ingest.settings import PROJECT_ROOT
 from predict import MODEL_VERSION
 from predict.model import (
+    FIRST_TEST_FROM,
     MODEL_NAMES,
+    SATURDAY,
+    SUNDAY_HOLIDAY,
     WEEKDAY,
     WEEKEND,
     GreenStart,
@@ -22,11 +25,14 @@ from predict.model import (
     Yellow,
     circular_phase,
     cycle_gaps,
+    day_group,
     day_type,
+    dow_lookup,
     fit_last_plans,
     fit_pooled_plans,
     fit_tod_plans,
     last_lookup,
+    model_params,
     phase_error,
     predicted_state,
     score,
@@ -93,6 +99,14 @@ def test_day_type_counts_weekends_and_holidays():
     assert day_type(date(2026, 12, 5)) == WEEKEND  # 토요일
     assert day_type(date(2026, 12, 6)) == WEEKEND  # 일요일
     assert day_type(date(2026, 12, 25), {date(2026, 12, 25)}) == WEEKEND
+
+
+def test_day_group_splits_saturday_from_sunday_and_holidays():
+    assert day_group(date(2026, 12, 4)) == WEEKDAY  # 금요일
+    assert day_group(date(2026, 12, 5)) == SATURDAY
+    assert day_group(date(2026, 12, 6)) == SUNDAY_HOLIDAY
+    assert day_group(date(2026, 12, 25), {date(2026, 12, 25)}) == SUNDAY_HOLIDAY  # 금요일인 공휴일
+    assert day_group(date(2027, 1, 2), {date(2027, 1, 2)}) == SUNDAY_HOLIDAY  # 토요일인 공휴일은 공휴일로
 
 
 def test_circular_phase_averages_across_the_wrap():
@@ -223,6 +237,36 @@ def test_pooled_plan_equals_tod_plan_with_one_day_or_a_new_cycle():
     assert fit_pooled_plans(greens, yellows) == fit_tod_plans(greens, yellows)  # 주기가 바뀌었으면 가장 최근 날 하나
 
 
+def test_dow_plan_keeps_saturday_and_sunday_apart_and_otherwise_predicts_like_tod_plan():
+    def day_at(start: datetime, cycle: float, phase: float):
+        return synthetic_session(start, plans={8: (cycle, phase, 50.0, 3.0)})
+
+    saturday = day_at(datetime(2026, 12, 5, 8, 0, tzinfo=KST), 150.0, 30.0)
+    sunday = day_at(datetime(2026, 12, 6, 8, 0, tzinfo=KST), 130.0, 70.0)  # 12/6처럼 일요일은 주기가 짧다
+    greens = saturday[0] + sunday[0]
+    yellows = [y for _, y in saturday[1] + sunday[1]]
+    tod = fit_tod_plans(greens, yellows)
+    dow = fit_tod_plans(greens, yellows, kind_of=day_group)
+    assert tod[(KEY, WEEKEND, 8)].cycle_s == 130.0  # 주말 칸은 가장 최근 날(일요일) 하나
+    assert dow[(KEY, SATURDAY, 8)].cycle_s == 150.0 and dow[(KEY, SUNDAY_HOLIDAY, 8)].cycle_s == 130.0
+
+    next_saturday, _, observations = day_at(datetime(2026, 12, 12, 8, 0, tzinfo=KST), 150.0, 30.0)
+    dow_scores, dow_states = score(dow_lookup(dow, tod), next_saturday, observations)
+    assert {item.basis for item in dow_scores} == {"same_day_type"}
+    assert max(abs(item.error_s) for item in dow_scores) < 1e-6
+    assert sum(s.n_correct for s in dow_states) == len(observations)
+    tod_scores, _ = score(tod_lookup(tod), next_saturday, observations)
+    tod_errors = [abs(item.error_s) for item in tod_scores]
+    assert sum(tod_errors) / len(tod_errors) > 10  # 일요일 계획(130초 주기)으로는 빗나간다(주기가 달라 가끔 우연히 맞는 녹색은 있다)
+
+    # 같은 갈래를 본 적이 없으면(평일 08시) tod_plan과 똑같이 맞힌다. 다른 갈래에서 배운 칸이라 basis는 other_day_type
+    monday, _, monday_obs = day_at(datetime(2026, 12, 7, 8, 0, tzinfo=KST), 150.0, 30.0)
+    dow_scores, _ = score(dow_lookup(dow, tod), monday, monday_obs)
+    tod_scores, _ = score(tod_lookup(tod), monday, monday_obs)
+    assert {item.basis for item in dow_scores} == {"other_day_type"}
+    assert [item.error_s for item in dow_scores] == [item.error_s for item in tod_scores]
+
+
 def test_cycle_is_pooled_across_the_movements_of_an_intersection():
     """간격 하나하나는 몇 초씩 흔들린다. 동작 하나만 보면 159초로 잡힐 것도 교차로 단위로 모으면 160초다."""
     start = datetime(2026, 12, 3, 8, 0, tzinfo=KST)
@@ -257,6 +301,16 @@ def test_model_version_matches_dbt_var():
     text = (PROJECT_ROOT / "dbt/dbt_project.yml").read_text(encoding="utf-8")
     match = re.search(r'forecast_model_version:\s*"?([\w.-]+)"?', text)
     assert match and match.group(1) == MODEL_VERSION
+
+
+def test_first_test_from_matches_dbt_var():
+    import yaml
+
+    config = yaml.safe_load((PROJECT_ROOT / "dbt/dbt_project.yml").read_text(encoding="utf-8"))
+    assert set(FIRST_TEST_FROM) == {"dow_plan"}  # 다른 모델을 더하면 dbt 변수와 assert_every_session_is_scored도 함께
+    assert datetime.fromisoformat(config["vars"]["forecast_dow_plan_first_test_from"]) == FIRST_TEST_FROM["dow_plan"]
+    assert model_params("dow_plan")["first_test_from"] == FIRST_TEST_FROM["dow_plan"].isoformat()
+    assert model_params("tod_plan")["day_types"] == [WEEKDAY, WEEKEND]
 
 
 def _collect_times():
@@ -319,8 +373,8 @@ def forecast_db(test_database):
         conn.execute("TRUNCATE ml.forecast_run, ml.signal_plan CASCADE")
 
 
-def _insert_session(conn, session_no: int, start: datetime) -> None:
-    greens, yellows, observations = synthetic_session(start)
+def _insert_session(conn, session_no: int, start: datetime, plans=TRUE_PLANS) -> None:
+    greens, yellows, observations = synthetic_session(start, plans=plans)
     end = start + timedelta(minutes=15)
     conn.execute("INSERT INTO marts.dim_signal_session VALUES (%s, %s, %s, 'collector')", (session_no, start, end))
     for g in greens:
@@ -355,8 +409,10 @@ def test_scoring_uses_only_earlier_sessions_and_runs_once(forecast_db):
         _insert_session(conn, number, start)
 
     results, n_plans = run_scoring(conn)
-    n_runs = 3 * len(MODEL_NAMES)
-    assert len(results) == n_runs and n_plans == 2  # 구간 3개 × 모델 수, 계획표 = 08시대 · 13시대
+    # 구간 3개 × 모델 수(dow_plan은 모델을 정하기 전에 시작한 구간이라 빠진다), 계획표 = 08시대 · 13시대
+    n_runs = sum(1 for start in starts for name in MODEL_NAMES if start >= FIRST_TEST_FROM.get(name, start))
+    assert n_runs == 3 * (len(MODEL_NAMES) - 1)
+    assert len(results) == n_runs and n_plans == 2
     rows = conn.execute(
         """
         SELECT r.model_name, r.test_session_no, r.n_train_sessions, r.train_until < r.test_session_start,
@@ -378,6 +434,31 @@ def test_scoring_uses_only_earlier_sessions_and_runs_once(forecast_db):
     assert conn.execute("SELECT count(*) FROM ml.forecast_run").fetchone()[0] == n_runs
     redo, _ = run_scoring(conn, rescore=True)
     assert len(redo) == n_runs and conn.execute("SELECT count(*) FROM ml.forecast_run").fetchone()[0] == n_runs
+
+
+@pytest.mark.db
+def test_dow_plan_is_scored_only_after_it_was_defined(forecast_db):
+    from predict.store import run_scoring
+
+    conn = forecast_db
+    saturday = {8: (150.0, 30.0, 50.0, 3.0)}
+    sunday = {8: (130.0, 70.0, 50.0, 3.0)}
+    _insert_session(conn, 1, datetime(2026, 12, 5, 8, 0, 2, tzinfo=KST), plans=saturday)
+    _insert_session(conn, 2, datetime(2026, 12, 6, 8, 0, 1, tzinfo=KST), plans=sunday)
+    _insert_session(conn, 3, datetime(2026, 12, 12, 8, 0, 3, tzinfo=KST), plans=saturday)
+    run_scoring(conn)
+    rows = conn.execute(
+        """
+        SELECT r.model_name, r.test_session_no, r.params ->> 'fallback', count(e.error_s), max(abs(e.error_s))
+          FROM ml.forecast_run r LEFT JOIN ml.forecast_green_error e USING (run_id)
+         GROUP BY r.run_id ORDER BY r.test_session_no, r.model_name
+        """
+    ).fetchall()
+    by = {(name, no): rest for name, no, *rest in rows}
+    assert ("dow_plan", 1) not in by and ("dow_plan", 2) not in by  # 모델을 정하기 전(12/6 15시 전)에 시작한 구간
+    fallback, n_scored, worst = by[("dow_plan", 3)]
+    assert fallback == "tod_plan" and n_scored > 0 and worst < 0.01  # 지난 토요일의 계획으로 다 맞힌다
+    assert by[("tod_plan", 3)][2] > 1  # 가장 최근 주말(일요일)의 계획으로는 빗나간다
 
 
 @pytest.mark.db

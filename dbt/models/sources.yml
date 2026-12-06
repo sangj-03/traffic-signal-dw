@@ -66,8 +66,8 @@ sources:
     schema: ml
     description: >
       신호 예측(python -m predict)이 쓰는 표. 기록 구간마다 시간대 계획표 모델(tod_plan)과
-      비교 모델 둘(last_plan · pooled_plan)을 채점한 결과와, 지금까지의 자료로 맞춘 계획표를 둔다.
-      표 정의는 sql/migrations/0002_predict.sql(pooled_plan은 0004).
+      비교 모델 셋(last_plan · pooled_plan · dow_plan)을 채점한 결과와, 지금까지의 자료로 맞춘 계획표를 둔다.
+      표 정의는 sql/migrations/0002_predict.sql(pooled_plan은 0004, dow_plan은 0005).
     tables:
       - name: forecast_run
         description: 기록 구간 1개를 모델 1개로 채점한 것. 모델은 그 구간이 시작되기 전에 끝난 자료로만 맞춘다.
@@ -79,7 +79,7 @@ sources:
               - not_null
               - accepted_values:
                   arguments:
-                    values: [tod_plan, last_plan, pooled_plan]
+                    values: [tod_plan, last_plan, pooled_plan, dow_plan]
           - name: test_session_start
             data_tests: [not_null]
       - name: forecast_green_error

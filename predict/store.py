@@ -4,6 +4,7 @@
 그 구간을 채점할 때는 그 구간이 시작되기 **전에 끝난** 기록 구간만 보고 모델을 맞춘다. 그래서 언제 다시 돌려도
 "그때 예측했다면"의 결과와 같고, 나중 자료가 섞이지 않는다(ml.forecast_run의 CHECK가 한 번 더 막는다).
 기록 구간은 번호가 아니라 시작 시각으로 가린다. 번호는 전체 호출을 시간순으로 세어 붙이는 값이라 바뀔 수 있다.
+나중에 더한 모델(dow_plan)은 그 모델을 정한 뒤에 시작한 구간만 채점한다(model.FIRST_TEST_FROM).
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import statistics
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -19,15 +21,18 @@ import psycopg
 
 from . import MODEL_VERSION
 from .model import (
+    FIRST_TEST_FROM,
     MODEL_NAMES,
-    PARAMS,
     GreenStart,
     StateObservation,
     Yellow,
+    day_group,
+    dow_lookup,
     fit_last_plans,
     fit_pooled_plans,
     fit_tod_plans,
     last_lookup,
+    model_params,
     score,
     tod_lookup,
     wrap_phase,
@@ -170,7 +175,7 @@ def _save_run(
                 train_until,
                 len(train),
                 n_plans,
-                json.dumps(PARAMS),
+                json.dumps(model_params(model_name)),
             ),
         ).fetchone()[0]
         with conn.cursor().copy(
@@ -238,8 +243,13 @@ def save_plan_table(conn: psycopg.Connection, plans, train_until: datetime | Non
 # ───────── 채점 ─────────
 
 
-def run_scoring(conn: psycopg.Connection, rescore: bool = False) -> tuple[list[RunResult], int]:
-    """아직 채점하지 않은 기록 구간을 채점하고(rescore면 전부 다시), 계획표를 지금까지의 자료로 다시 만든다."""
+def run_scoring(
+    conn: psycopg.Connection, rescore: bool = False, first_test_from: Mapping[str, datetime] = FIRST_TEST_FROM
+) -> tuple[list[RunResult], int]:
+    """아직 채점하지 않은 기록 구간을 채점하고(rescore면 전부 다시), 계획표를 지금까지의 자료로 다시 만든다.
+
+    first_test_from에 있는 모델은 그 시각 뒤에 시작한 구간만 채점한다.
+    """
     sessions = load_sessions(conn)
     greens = load_greens(conn)
     yellows = load_yellows(conn)
@@ -248,7 +258,7 @@ def run_scoring(conn: psycopg.Connection, rescore: bool = False) -> tuple[list[R
 
     results: list[RunResult] = []
     for test in sessions:
-        todo = [name for name in MODEL_NAMES if (name, test.start) not in done]
+        todo = [name for name in MODEL_NAMES if (name, test.start) not in done and test.start >= first_test_from.get(name, test.start)]
         if not todo:
             continue
         train = [s for s in sessions if s.end < test.start]
@@ -264,6 +274,9 @@ def run_scoring(conn: psycopg.Connection, rescore: bool = False) -> tuple[list[R
             elif name == "pooled_plan":
                 plans = fit_pooled_plans(train_greens, train_yellows, holidays)
                 lookup = tod_lookup(plans, holidays)
+            elif name == "dow_plan":
+                plans = fit_tod_plans(train_greens, train_yellows, holidays, kind_of=day_group)
+                lookup = dow_lookup(plans, fit_tod_plans(train_greens, train_yellows, holidays), holidays)
             else:
                 plans = fit_last_plans(train_greens, train_yellows)
                 lookup = last_lookup(plans)

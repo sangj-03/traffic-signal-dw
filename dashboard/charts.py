@@ -586,7 +586,7 @@ def forecast_by_session(scores: pd.DataFrame) -> alt.LayerChart:
     """
     columns = ["session_start_at", "model_name", "coverage_pct", "median_abs_error_s", "p90_abs_error_s", "state_match_pct", "n_itst_off"]
     frame = scores.dropna(subset=["median_abs_error_s"])[columns].copy()  # 그림에 쓰는 열만(날짜 열은 PNG로 바꿀 때 못 읽는다)
-    frame = frame[frame["model_name"].isin(FORECAST_MODEL_ORDER)]  # 두 번째 비교 모델(pooled_plan)은 표에만
+    frame = frame[frame["model_name"].isin(FORECAST_MODEL_ORDER)]  # 비교 모델(pooled_plan · dow_plan)은 표에만
     frame["model_label"] = frame["model_name"].map(FORECAST_MODEL_LABEL)
     domain = [FORECAST_MODEL_LABEL[name] for name in FORECAST_MODEL_ORDER]
     high = float(frame[["median_abs_error_s", "p90_abs_error_s"]].max().max()) if not frame.empty else 3.0

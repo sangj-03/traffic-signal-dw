@@ -160,6 +160,8 @@ DATASETS: dict[str, str] = {
     """,
     # 모델들을 같은 녹색 시작에서 견준다(시간대 계획표가 예측한 녹색 시작만 — 비교 기준은 거의 모든 구간을 예측하므로).
     # 여러 날 모은 계획표는 시간대 계획표와 같은 칸을 쓰므로 같은 녹색 시작을 예측한다.
+    # 요일 세 갈래 계획표(dow_plan)는 12/6 15시 뒤에 시작한 구간만 채점하므로 여기 넣으면 다른 녹색들과 견주게 된다.
+    # 그래서 이 표에는 넣지 않고, 같은 녹색끼리 견준 차이는 불확실성 표(mart_forecast_uncertainty)에서 본다.
     "forecast_overall": """
         with tod as (
             select session_no, itst_id, direction_code, movement_code, green_start_at, is_predicted, abs_error_s

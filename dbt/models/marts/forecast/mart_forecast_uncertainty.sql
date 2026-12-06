@@ -15,6 +15,7 @@
 {% set comparisons = [
     {'baseline': 'last_plan', 'candidate': 'tod_plan'},
     {'baseline': 'tod_plan', 'candidate': 'pooled_plan'},
+    {'baseline': 'tod_plan', 'candidate': 'dow_plan'},
 ] %}
 
 with predicted as (

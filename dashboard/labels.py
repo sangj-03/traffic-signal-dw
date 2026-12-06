@@ -39,12 +39,13 @@ BOUNDARY_SOURCE_LABEL = {
 }
 
 # 신호 예측의 모델(mart_forecast_session.model_name). 순서는 범례 순서다.
-# 그림은 앞의 둘만 그린다. pooled_plan은 두 번째 비교 모델이라 표(모델 비교 · 불확실성)에만 나온다.
+# 그림은 앞의 둘만 그린다. pooled_plan · dow_plan은 비교 모델이라 표(모델 비교 · 불확실성)에만 나온다.
 FORECAST_MODEL_ORDER = ["tod_plan", "last_plan"]
 FORECAST_MODEL_LABEL = {
     "tod_plan": "시간대 계획표",
     "last_plan": "직전 계획 그대로(비교 기준)",
     "pooled_plan": "여러 날 모은 계획표(비교 모델)",
+    "dow_plan": "요일 세 갈래 계획표(비교 모델)",
 }
 FORECAST_METRIC_LABEL = {
     "mae_s": "평균 절대 오차(초)",

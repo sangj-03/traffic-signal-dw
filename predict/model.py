@@ -1,6 +1,6 @@
 """신호 예측 모델과 채점 — 순수 함수만(DB를 모른다).
 
-세 모델을 같은 방법으로 채점한다.
+네 모델을 같은 방법으로 채점한다.
 
   tod_plan   시간대 계획표. 차량 동작(교차로 · 진입 방향 · 직진/좌회전)마다, 요일 종류(평일 · 주말)와 시(0~23시)마다
              그 시간대를 본 가장 최근 날의 주기 · 녹색 시작 위상 · 녹색 시간 · 황색 시간을 기억해 두고,
@@ -12,6 +12,11 @@
              (주기가 가장 최근 날과 같은 날만. 위상은 날마다의 위상을 원 위에서 평균, 녹색 · 황색 시간은 중앙값).
              계획이 날마다 같다면 날이 쌓일수록 추정의 흔들림이 줄어 tod_plan보다 낫고, 계획이 바뀌면 옛 위상이 섞여 나빠진다.
              tod_plan이 "가장 최근 날만" 쓰는 선택이 맞는지 확인하려고 함께 채점한다. 날이 하나뿐인 칸에서는 tod_plan과 같다.
+  dow_plan   세 번째 비교 모델(2026-12-06에 더함). tod_plan과 같되 요일 종류를 평일 · 토요일 · 일요일(공휴일 포함) 세 갈래로 나눈다.
+             12/6 08시 채점에서 교차로 16곳 모두 토요일과 일요일의 08시 주기가 달랐다(토 131~166초, 일 126~140초).
+             같은 갈래의 그 시간대를 본 적이 없으면 tod_plan과 똑같이 맞힌다. 그래서 예측하는 녹색 시작은 tod_plan과 같고,
+             두 모델이 갈리는 것은 같은 갈래를 본 칸뿐이다. 공휴일을 일요일과 묶은 것은 가정이다(처음 확인할 날: 12/25).
+             12/6 08시의 결과를 보고 정한 모델이라 그 뒤에 시작한 기록 구간만 채점한다(FIRST_TEST_FROM).
 
 위상은 한국 시간 자정부터 센 초를 주기로 나눈 나머지다. 시간대마다 정해진 계획으로 도는 신호라면 같은 시각의 위상이
 날마다 같다(2026-12-04 확인: 11/26과 12/4의 13시, 주기가 그대로였던 12곳의 녹색 시작이 중앙값 0.7초 차이).
@@ -31,7 +36,7 @@ import math
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from itertools import pairwise
 
 import numpy as np
@@ -40,7 +45,14 @@ MovementKey = tuple[int, str, str]  # (교차로 번호, 진입 방향 코드, �
 
 WEEKDAY, WEEKEND = "weekday", "weekend"
 DAY_TYPES = (WEEKDAY, WEEKEND)
-MODEL_NAMES = ("tod_plan", "last_plan", "pooled_plan")
+SATURDAY, SUNDAY_HOLIDAY = "saturday", "sunday_holiday"
+DAY_GROUPS = (WEEKDAY, SATURDAY, SUNDAY_HOLIDAY)  # dow_plan의 요일 갈래
+MODEL_NAMES = ("tod_plan", "last_plan", "pooled_plan", "dow_plan")
+
+KST = timezone(timedelta(hours=9))
+# 모델을 정한 뒤에 시작한 기록 구간만 채점하는 모델. 정하기 전에 본 구간으로 채점하면 그 구간에 맞춰 정한 셈이기 때문이다.
+# dbt_project.yml의 vars.forecast_dow_plan_first_test_from과 같아야 한다(tests/test_predict.py가 확인한다).
+FIRST_TEST_FROM: dict[str, datetime] = {"dow_plan": datetime(2026, 12, 6, 15, 0, tzinfo=KST)}
 STATES = ("green", "yellow", "red")
 
 MIN_GREENS = 3  # 한 시간대의 계획을 잡는 데 필요한 녹색 시작 수(그날 그 시간대에서)
@@ -58,6 +70,18 @@ PARAMS = {
     "cycle_rounding": "integer_seconds",
     "default_yellow_s": DEFAULT_YELLOW_S,
 }
+MODEL_PARAMS = {
+    "dow_plan": {
+        "day_types": list(DAY_GROUPS),
+        "fallback": "tod_plan",
+        "first_test_from": FIRST_TEST_FROM["dow_plan"].isoformat(),
+    },
+}
+
+
+def model_params(model_name: str) -> dict:
+    """채점 기록(ml.forecast_run.params)에 남기는 매개변수. 모델마다 다른 것만 PARAMS 위에 덮는다."""
+    return {**PARAMS, **MODEL_PARAMS.get(model_name, {})}
 
 
 # ───────── 자료 ─────────
@@ -130,6 +154,13 @@ class StateScore:
 def day_type(day: date, holidays: Collection[date] = frozenset()) -> str:
     """토 · 일 · 공휴일은 주말, 나머지는 평일."""
     return WEEKEND if day.weekday() >= 5 or day in holidays else WEEKDAY
+
+
+def day_group(day: date, holidays: Collection[date] = frozenset()) -> str:
+    """dow_plan의 요일 갈래: 일요일 · 공휴일, 토요일, 나머지(평일). 토요일인 공휴일은 공휴일로 센다."""
+    if day.weekday() == 6 or day in holidays:
+        return SUNDAY_HOLIDAY
+    return SATURDAY if day.weekday() == 5 else WEEKDAY
 
 
 def hour_of(sod: float) -> int:
@@ -206,14 +237,17 @@ def _yellow_fallbacks(yellows: Iterable[Yellow]) -> dict[MovementKey, float]:
 # ───────── 모델 맞추기 ─────────
 
 TodKey = tuple[MovementKey, str, int]  # (동작, 요일 종류, 시)
+DayKind = Callable[[date, Collection[date]], str]  # 날 → 요일 종류(day_type) 또는 요일 갈래(day_group)
 
 
-def _daily_plans(greens: list[GreenStart], yellows: list[Yellow], holidays: Iterable[date] = ()) -> dict[TodKey, dict[date, Plan]]:
+def _daily_plans(
+    greens: list[GreenStart], yellows: list[Yellow], holidays: Iterable[date] = (), kind_of: DayKind = day_type
+) -> dict[TodKey, dict[date, Plan]]:
     """시간대(동작 × 요일 종류 × 시)마다, 그 시간대를 본 날마다 따로 잡은 계획. 자료가 모자란 날은 빠진다."""
     holidays = frozenset(holidays)
 
     def bucket(key: MovementKey, sod: float, day: date) -> tuple[MovementKey, str, int, date]:
-        return key, day_type(day, holidays), hour_of(sod), day
+        return key, kind_of(day, holidays), hour_of(sod), day
 
     greens_by: dict[tuple, list[GreenStart]] = defaultdict(list)
     for green in greens:
@@ -237,9 +271,14 @@ def _daily_plans(greens: list[GreenStart], yellows: list[Yellow], holidays: Iter
     return dict(plans)
 
 
-def fit_tod_plans(greens: list[GreenStart], yellows: list[Yellow], holidays: Iterable[date] = ()) -> dict[TodKey, Plan]:
-    """시간대 계획표. 시간대마다 그 시간대를 본 가장 최근 날의 자료만 쓴다(계획이 바뀌면 바로 따라간다)."""
-    return {slot: by_day[max(by_day)] for slot, by_day in _daily_plans(greens, yellows, holidays).items()}
+def fit_tod_plans(
+    greens: list[GreenStart], yellows: list[Yellow], holidays: Iterable[date] = (), kind_of: DayKind = day_type
+) -> dict[TodKey, Plan]:
+    """시간대 계획표. 시간대마다 그 시간대를 본 가장 최근 날의 자료만 쓴다(계획이 바뀌면 바로 따라간다).
+
+    kind_of를 day_group으로 주면 dow_plan의 칸(평일 · 토요일 · 일요일 · 공휴일)으로 나눈다.
+    """
+    return {slot: by_day[max(by_day)] for slot, by_day in _daily_plans(greens, yellows, holidays, kind_of).items()}
 
 
 def fit_pooled_plans(greens: list[GreenStart], yellows: list[Yellow], holidays: Iterable[date] = ()) -> dict[TodKey, Plan]:
@@ -312,6 +351,25 @@ def tod_lookup(plans: dict[TodKey, Plan], holidays: Iterable[date] = ()) -> Look
         if plan is not None:
             return plan, "other_day_type"
         return None, "none"
+
+    return lookup
+
+
+def dow_lookup(dow_plans: dict[TodKey, Plan], tod_plans: dict[TodKey, Plan], holidays: Iterable[date] = ()) -> Lookup:
+    """dow_plan: 같은 요일 갈래(평일 · 토 · 일 · 공휴일)의 그 시간대를 먼저 쓰고, 없으면 tod_plan과 똑같이 맞힌다.
+
+    tod_plan 쪽에서 찾은 칸은 다른 갈래의 날에서 배운 것이라 basis는 other_day_type이다. 평일 칸은 두 모델이 같으므로,
+    평일 칸이 없을 때 tod_plan이 쓰는 것은 주말 칸이다.
+    """
+    holidays = frozenset(holidays)
+    fallback = tod_lookup(tod_plans, holidays)
+
+    def lookup(key: MovementKey, day: date, sod: float) -> tuple[Plan | None, str]:
+        plan = dow_plans.get((key, day_group(day, holidays), hour_of(sod)))
+        if plan is not None:
+            return plan, "same_day_type"
+        plan, _ = fallback(key, day, sod)
+        return (plan, "other_day_type") if plan is not None else (None, "none")
 
     return lookup
 

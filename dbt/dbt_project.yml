@@ -44,3 +44,6 @@ vars:
   # 신호 예측(python -m predict)의 판. predict/__init__.py의 MODEL_VERSION과 같아야 한다(tests/test_predict.py가 확인).
   # 마트는 이 판의 채점만 보여 준다.
   forecast_model_version: "v1"
+  # dow_plan은 12/6 08시 채점 결과를 보고 정한 모델이라, 이 시각(한국 시간 12/6 15:00) 뒤에 시작한 기록 구간만 채점한다.
+  # predict/model.py의 FIRST_TEST_FROM["dow_plan"]과 같아야 한다(tests/test_predict.py가 확인).
+  forecast_dow_plan_first_test_from: "2026-12-06 15:00:00+09:00"

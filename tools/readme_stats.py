@@ -56,6 +56,24 @@ COUNTS = {
                avg((tod.abs_error_s <= 2)::int)
         from tod inner join last using (session_no, itst_id, direction_code, movement_code, green_start_at)
     """,
+    # 같은 견주기를 평일과 주말 · 공휴일로 나눠서(12/6: 평일은 맞고 주말은 빗나가, 둘을 합친 중앙값 하나로는 어느 쪽도 안 보인다)
+    "forecast_split": """
+        with tod as (
+            select session_no, itst_id, direction_code, movement_code, green_start_at, day_type, abs_error_s
+            from marts.fct_forecast_green where model_name = 'tod_plan' and is_predicted
+        ),
+        last as (
+            select session_no, itst_id, direction_code, movement_code, green_start_at, abs_error_s
+            from marts.fct_forecast_green where model_name = 'last_plan' and is_predicted
+        )
+        select count(*) filter (where tod.day_type = 'weekday'),
+               percentile_cont(0.5) within group (order by tod.abs_error_s) filter (where tod.day_type = 'weekday'),
+               percentile_cont(0.5) within group (order by last.abs_error_s) filter (where tod.day_type = 'weekday'),
+               count(*) filter (where tod.day_type = 'weekend'),
+               percentile_cont(0.5) within group (order by tod.abs_error_s) filter (where tod.day_type = 'weekend'),
+               percentile_cont(0.5) within group (order by last.abs_error_s) filter (where tod.day_type = 'weekend')
+        from tod inner join last using (session_no, itst_id, direction_code, movement_code, green_start_at)
+    """,
     # 오차 중앙값이 5초를 넘은 교차로가 있었던 채점(시간대 계획표)
     "forecast_off": """
         select coalesce(max(n_itst_off), 0), coalesce(max(n_itst_predicted), 0)
@@ -113,12 +131,25 @@ def render(stats: dict) -> str:
     n_collected, n_sessions, first_day, last_day = db["sessions"]
     n_paired, n_fc_sessions, n_fc_days, tod_median, last_median, within = db["forecast"]
     worst_off, n_itst = db["forecast_off"]
+    n_weekday, tod_weekday, last_weekday, n_weekend, tod_weekend, last_weekend = db["forecast_split"]
     eval_runs, diag_runs = db["eval_runs"][0], db["diag_runs"][0]
     if n_paired:
         forecast = (
             f"시간대 계획표가 예측한 녹색 시작 {n_paired:,}번(기록 구간 {n_fc_sessions}개 · {n_fc_days}일): "
             f"오차 중앙값 {tod_median:.2f}초 · 2초 안 {100 * within:.0f}% (같은 녹색에서 직전 계획 그대로는 {last_median:.2f}초). "
-            f"단 채점마다 교차로 {n_itst}곳 중 최대 {worst_off}곳이 5초 넘게 빗나갔고(계획이 바뀐 곳), "
+        )
+        parts = [
+            f"{label} {n:,}번은 {tod:.2f}초(직전 계획 {last:.2f}초)"
+            for label, n, tod, last in (
+                ("평일", n_weekday, tod_weekday, last_weekday),
+                ("주말 · 공휴일", n_weekend, tod_weekend, last_weekend),
+            )
+            if n
+        ]
+        if len(parts) > 1:
+            forecast += "나눠 보면 " + ", ".join(parts) + ". "
+        forecast += (
+            f"채점마다 교차로 {n_itst}곳 중 최대 {worst_off}곳이 5초 넘게 빗나갔고(계획이 바뀌었거나 다른 요일의 계획으로 예측한 곳), "
             f"신뢰구간은 예측한 날이 5일 쌓이면 낸다"
         )
     else:
